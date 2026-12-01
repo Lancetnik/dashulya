@@ -14,6 +14,7 @@ from ag2.testing import TestConfig
 from dashulya.domain.messages import ReplyBatch
 from dashulya.main import create_container
 from dashulya.main.config import Settings
+from dashulya.observability import JsonLogFormatter
 from tests.support import (
     TEST_API_KEY,
     MemoryOverride,
@@ -72,7 +73,7 @@ class TestYouTubeTranscript:
         self.requests: list[httpx.Request] = []
         self.exit_code = 0
         self.http_status = 200
-        self.caption_variants: dict[str, dict[str, Any]] = {}
+        self.http_responses: list[tuple[int, dict[str, str]]] = []
         self.stall = False
         self.processes: list[asyncio.subprocess.Process] = []
         create_process = asyncio.create_subprocess_exec
@@ -105,12 +106,12 @@ class TestYouTubeTranscript:
 
         def respond(request: httpx.Request) -> httpx.Response:
             self.requests.append(request)
-            return httpx.Response(
-                self.http_status,
-                json=self.caption_variants.get(
-                    request.url.params.get("lang", ""), self.captions
-                ),
+            status, headers = (
+                self.http_responses.pop(0)
+                if self.http_responses
+                else (self.http_status, {})
             )
+            return httpx.Response(status, headers=headers, json=self.captions)
 
         client_type = httpx.AsyncClient
 
@@ -211,10 +212,26 @@ class TestYouTubeTranscript:
         assert "transcript" not in result
 
     async def test_uses_automatic_original_instead_of_a_translated_track(self) -> None:
-        self.metadata.pop("language")
+        self.metadata["language"] = "fr-FR"
+        self.metadata["formats"] = [
+            {"language": "fr-FR", "language_preference": 5},
+            {"language": "en-US", "language_preference": 10},
+        ]
         self.metadata["subtitles"] = {
             "ru": [
                 {"ext": "json3", "url": "https://www.youtube.com/api/timedtext?lang=ru"}
+            ],
+        }
+        self.metadata["automatic_captions"] = {
+            "en": [
+                {
+                    "ext": "json3",
+                    "url": "https://www.youtube.com/api/timedtext?lang=fr&tlang=en",
+                },
+            ],
+            **self.metadata["automatic_captions"],
+            "fr-orig": [
+                {"ext": "json3", "url": "https://www.youtube.com/api/timedtext?lang=fr"},
             ],
         }
         self.captions["events"] = [
@@ -227,18 +244,31 @@ class TestYouTubeTranscript:
         assert result["transcript"] == "[0.000] Original English speech."
         assert self.requests[0].url.params["lang"] == "en-auto"
 
-    @pytest.mark.parametrize("has_captions", [True, False])
+    @pytest.mark.parametrize("tracks", ["translation", "dub", "ambiguous"])
     async def test_reports_unavailable_captions_without_inventing_a_transcript(
-        self, has_captions: bool
+        self, tracks: str
     ) -> None:
-        if not has_captions:
-            self.metadata["subtitles"] = {}
-            self.metadata["automatic_captions"] = {}
-        result = await self.transcript(url=VIDEO_URL, language="ja")
+        self.metadata["language"] = "ja"
+        self.metadata["subtitles"] = {}
+        if tracks == "ambiguous":
+            self.metadata.pop("language")
+        else:
+            self.metadata["automatic_captions"] = {
+                "ja": [
+                    {
+                        "ext": "json3",
+                        "url": "https://www.youtube.com/api/timedtext?lang=en&tlang=ja",
+                    },
+                ],
+            }
+        if tracks != "translation":
+            self.metadata["automatic_captions"]["fr-orig"] = [
+                {"ext": "json3", "url": "https://www.youtube.com/api/timedtext?lang=fr"},
+            ]
+        result = await self.transcript(url=VIDEO_URL)
         assert result["error"] == (
-            "language_unavailable" if has_captions else "no_subtitles"
+            "no_subtitles" if tracks == "translation" else "original_language_unavailable"
         )
-        assert result["available_languages"] == (["en"] if has_captions else [])
         assert "Do not retry automatically" in result["message"]
         assert "transcript" not in result
         assert self.requests == []
@@ -262,33 +292,15 @@ class TestYouTubeTranscript:
         assert len(result["transcript"]) <= 60000
         assert len(self.commands) == len(self.requests) == 1
 
-    async def test_language_selection_reuses_video_metadata_and_original_captions(
-        self,
-    ) -> None:
-        self.metadata["subtitles"]["ru"] = [
-            {"ext": "json3", "url": "https://www.youtube.com/api/timedtext?lang=ru"}
-        ]
-        self.caption_variants["ru"] = {
-            "events": [{"tStartMs": 1000, "segs": [{"utf8": "Русская дорожка."}]}],
-        }
+    async def test_equivalent_video_urls_share_the_original_transcript(self) -> None:
         results = await self.transcripts(
-            {"url": VIDEO_URL, "language": "ja"},
             {"url": VIDEO_URL},
-            {"url": "https://youtu.be/UF8uR6Z6KLc", "language": "en"},
-            {"url": VIDEO_URL, "language": "ru"},
+            {"url": "https://youtu.be/UF8uR6Z6KLc"},
             {"url": "https://youtu.be/jNQXAC9IVRw"},
         )
-        assert results[0]["error"] == "language_unavailable"
-        assert results[1] == results[2]
-        assert results[3]["language"] == "ru"
-        assert results[3]["transcript"] == "[1.000] Русская дорожка."
-        assert results[4]["url"] == "https://www.youtube.com/watch?v=jNQXAC9IVRw"
-        assert len(self.commands) == 2, (
-            "Selecting another language must reuse video metadata"
-        )
-        assert len(self.requests) == 3, (
-            "Default and explicit original language share captions"
-        )
+        assert results[0] == results[1]
+        assert results[2]["url"] == "https://www.youtube.com/watch?v=jNQXAC9IVRw"
+        assert len(self.commands) == len(self.requests) == 2
 
     async def test_large_pages_preserve_every_caption_and_respect_the_text_budget(
         self,
@@ -315,12 +327,40 @@ class TestYouTubeTranscript:
         assert "".join(line.split("] ", 1)[1] for line in lines) == "".join(texts)
         assert len(self.commands) == len(self.requests) == 1
 
+    @pytest.mark.parametrize("status", [429, 503])
+    async def test_recovers_from_one_transient_caption_failure(self, status: int) -> None:
+        self.http_responses = [(status, {"Retry-After": "0"})]
+        result = await self.transcript(url=VIDEO_URL)
+        assert result.get("transcript") == "[1.250] Stay hungry.\n[4.500] Stay foolish."
+        assert len(self.commands) == 1
+        assert len(self.requests) == 2
+        assert self.requests[0].url == self.requests[1].url
+
+    @pytest.mark.parametrize(("retry_after", "attempts"), [("0", 2), ("60", 1)])
+    async def test_reports_rate_limit_without_exceeding_retry_budget(
+        self, retry_after: str, attempts: int, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        self.http_responses = [(429, {"Retry-After": retry_after})] * 2
+        result = await self.transcript(url=VIDEO_URL)
+        assert len(self.requests) == attempts
+        assert result["error"] == "rate_limited"
+        assert result["retry_after_seconds"] == int(retry_after)
+        assert "Do not retry automatically" in result["message"]
+        assert "transcript" not in result
+        [event] = [
+            json.loads(JsonLogFormatter().format(record))
+            for record in caplog.records
+            if record.getMessage() == "YouTube caption download failed"
+        ]
+        assert event["status_code"] == 429
+        assert event["retry_after"] == int(retry_after)
+
     @pytest.mark.parametrize("failure", ["extractor", "http", "malformed", "timeout"])
     async def test_failure_is_bounded_redacted_and_not_retried(
         self, failure: str
     ) -> None:
         self.exit_code = 1 if failure == "extractor" else 0
-        self.http_status = 429 if failure == "http" else 200
+        self.http_status = 403 if failure == "http" else 200
         if failure == "malformed":
             self.captions = {"error": "private-provider-body"}
         self.stall = failure == "timeout"
@@ -333,6 +373,7 @@ class TestYouTubeTranscript:
         assert "private-provider-body" not in str(result)
         assert "transcript" not in result
         assert len(self.commands) == 1
+        assert len(self.requests) == (1 if failure in {"http", "malformed"} else 0)
         assert all(process.returncode is not None for process in self.processes)
 
     @pytest.mark.parametrize(

@@ -37,10 +37,10 @@ and [Ostrikov's chat](https://t.me/aostrikov_agents_chat)
 ## What she can do today
 
 - **Summarize YouTube videos.** Send a video link and ask for an annotation or
-answers about its speech. She reads human or automatic captions with timestamps;
-long transcripts use large pages of compact timestamped text. Missing captions
-and YouTube access restrictions are reported explicitly. This does not analyze
-the video images or transcribe audio.
+answers about its speech. She reads timestamped captions in the original audio
+language and answers in the conversation's language. Long transcripts are paged;
+missing original captions and YouTube access restrictions are reported explicitly.
+This does not analyze the video images or transcribe audio.
 - **Talk in private.** Keep the current conversation in context, with a fresh
   start whenever you send `/clear`.
 - **Understand pictures.** Send a photo or a JPEG, PNG or WebP file, with an

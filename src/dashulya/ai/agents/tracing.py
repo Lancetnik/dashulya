@@ -8,6 +8,7 @@ from collections.abc import Callable, Sequence
 from contextlib import suppress
 from time import perf_counter
 from typing import Annotated, Any, override
+from uuid import uuid4
 
 from ag2 import Context, Inject, observer
 from ag2.events import (
@@ -24,13 +25,20 @@ from ag2.events import (
     ToolResult,
     ToolResultEvent,
 )
-from ag2.middleware.base import BaseMiddleware, LLMCall, ToolExecution, ToolResultType
+from ag2.middleware.base import (
+    AgentTurn,
+    BaseMiddleware,
+    LLMCall,
+    ToolExecution,
+    ToolResultType,
+)
 from fast_depends import inject
 from pydantic import ValidationError
 
+from dashulya.ai.agents._memory_trace import MemoryResearch, result_details
 from dashulya.domain.memory import MemoryAccess, MemoryInputError, message_source_id
 from dashulya.domain.messages import ReplyRequest
-from dashulya.observability import exception_fields, reply_log_fields
+from dashulya.observability import exception_fields, reply_log_fields, tool_log_context
 
 logger = logging.getLogger(__name__)
 
@@ -180,7 +188,7 @@ def _result_sources(value: Any, chat_id: int | None = None) -> set[str]:
         return set()
     sources: set[str] = set()
     columns = value.get("columns")
-    if isinstance(columns, list) and "message_id" in columns:
+    if isinstance(columns, list) and ({"message_id", "source_id"} & set(columns)):
         for row in value.get("rows", []):
             cells = row if isinstance(row, dict) else dict(zip(columns, row, strict=True))
             number, collection = cells.get("message_id"), cells.get("chat")
@@ -189,11 +197,24 @@ def _result_sources(value: Any, chat_id: int | None = None) -> set[str]:
                 collection = f"telegram:{origin}"
             if isinstance(collection, str) and type(number) is int:
                 sources.add(message_source_id(collection, number))
+            sources.update(_result_sources(cells.get("source_id")))
     return sources | set().union(
         *(
             _result_sources(key, chat_id) | _result_sources(item, chat_id)
             for key, item in value.items()
-            if key not in {"text", "content", "query", "snippet", "sql"}
+            if key
+            not in {
+                "text",
+                "content",
+                "query",
+                "snippet",
+                "sql",
+                "rows",
+                "coverage",
+                "error",
+                "notice",
+                "memory",
+            }
         )
     )
 
@@ -206,6 +227,37 @@ class ReplyTrace(BaseMiddleware):
         self._model_calls = 0
         self._input_chars: int | None = None
         self._prompt_tokens: float | None = None
+        self._trace_id = uuid4().hex
+        self._memory = MemoryResearch()
+
+    @override
+    async def on_turn(
+        self, call_next: AgentTurn, event: BaseEvent, context: Context
+    ) -> ModelResponse:
+        started = perf_counter()
+        outcome = "ok"
+        try:
+            return await call_next(event, context)
+        except asyncio.CancelledError:
+            outcome = "cancelled"
+            raise
+        except Exception:
+            outcome = "error"
+            raise
+        finally:
+            if summary := self._memory.summary(self._model_calls, len(self._sources)):
+                logger.info(
+                    "AI memory research completed",
+                    extra=_outcome_fields(
+                        started,
+                        {
+                            **_request(__ctx__=context),
+                            "reply_trace_id": self._trace_id,
+                            "memory_research": summary,
+                        },
+                        outcome,
+                    ),
+                )
 
     def _result_fields(self, result: ToolResultType) -> dict[str, object]:
         if not isinstance(result, (ToolResultEvent, ToolErrorEvent)):
@@ -214,30 +266,50 @@ class ReplyTrace(BaseMiddleware):
             part.content for part in result.result.parts if isinstance(part, TextInput)
         ]
         sources: set[str] = set()
+        details: dict[str, Any] = {}
+        observable = False
         for text in texts:
             payload = text
             if payload.startswith('<external_input source="'):
                 payload = payload.partition("\n")[2].rsplit("\n</external_input>", 1)[0]
-            with suppress(ValueError, TypeError, RecursionError):
+            with suppress(
+                ValueError, TypeError, RecursionError, AttributeError, KeyError
+            ):
                 chat = _request(__ctx__=self.context).get("chat_id")
+                parsed = json.loads(payload)
                 sources.update(
-                    _result_sources(
-                        json.loads(payload), chat if isinstance(chat, int) else None
-                    )
+                    _result_sources(parsed, chat if isinstance(chat, int) else None)
+                )
+                details.update(result_details(parsed, result.name))
+                observable = bool(sources) or (
+                    isinstance(parsed, dict)
+                    and (parsed.get("hits") == [] or parsed.get("messages") == [])
                 )
         fields: dict[str, object] = {
             "result_chars": sum(len(text) for text in texts),
             "source_count": len(sources),
             "new_source_count": len(sources - self._sources),
+            "source_ids": sorted(sources)[:100],
+            "source_ids_truncated": len(sources) > 100,
+            "source_ids_observable": observable,
         }
+        if details:
+            fields["memory_result"] = details
         self._sources.update(sources)
         return fields
+
+    def _tool_outcome(
+        self, started: float, fields: dict[str, Any], outcome: str
+    ) -> dict[str, object]:
+        self._memory.complete(fields, outcome)
+        return _outcome_fields(started, fields, outcome)
 
     @override
     async def on_llm_call(
         self, call_next: LLMCall, events: Sequence[BaseEvent], context: Context
     ) -> ModelResponse:
         fields = _request(__ctx__=context)
+        fields["reply_trace_id"] = self._trace_id
         parts = [
             part
             for event in events
@@ -292,6 +364,7 @@ class ReplyTrace(BaseMiddleware):
             else None
         )
         self._prompt_tokens = prompt
+        self._memory.plan(response.tool_calls.calls, self._model_calls)
         logger.info(
             "AI model call completed",
             extra={
@@ -317,6 +390,8 @@ class ReplyTrace(BaseMiddleware):
     ) -> ToolResultType:
         fields = {
             **_request(__ctx__=context),
+            "reply_trace_id": self._trace_id,
+            **self._memory.call_fields(event, self._model_calls),
             "tool_name": event.name,
             "tool_call_id": event.id,
             **_argument_fields(event),
@@ -324,18 +399,19 @@ class ReplyTrace(BaseMiddleware):
         started = perf_counter()
         logger.info("AI tool call started", extra=fields)
         try:
-            result = await call_next(event, context)
+            with tool_log_context(fields):
+                result = await call_next(event, context)
         except asyncio.CancelledError:
             logger.info(
                 "AI tool call completed",
-                extra=_outcome_fields(started, fields, "cancelled"),
+                extra=self._tool_outcome(started, fields, "cancelled"),
             )
             raise
         except (MemoryInputError, ValidationError) as error:
             logger.warning(
                 "AI tool call completed",
                 extra={
-                    **_outcome_fields(started, fields, "error"),
+                    **self._tool_outcome(started, fields, "error"),
                     **exception_fields(error),
                 },
             )
@@ -344,7 +420,7 @@ class ReplyTrace(BaseMiddleware):
             logger.exception(
                 "AI tool call completed",
                 extra={
-                    **_outcome_fields(started, fields, "error"),
+                    **self._tool_outcome(started, fields, "error"),
                     **exception_fields(error),
                 },
             )
@@ -352,7 +428,7 @@ class ReplyTrace(BaseMiddleware):
         fields.update(self._result_fields(result))
         if isinstance(result, ToolErrorEvent):
             extra = {
-                **_outcome_fields(started, fields, "error"),
+                **self._tool_outcome(started, fields, "error"),
                 **exception_fields(result.error),
             }
             if isinstance(result.error, (MemoryInputError, ValidationError)):
@@ -368,6 +444,6 @@ class ReplyTrace(BaseMiddleware):
                 return _memory_failure(event, result.error)
         else:
             logger.info(
-                "AI tool call completed", extra=_outcome_fields(started, fields, "ok")
+                "AI tool call completed", extra=self._tool_outcome(started, fields, "ok")
             )
         return result

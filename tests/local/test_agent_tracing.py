@@ -25,7 +25,9 @@ from dirty_equals import IsInt, IsPartialDict
 from openai import BadRequestError
 
 from dashulya.ai.agents.tracing import ReplyTrace
+from dashulya.ai.message_format import external_input
 from dashulya.domain.memory import MemoryAccess, MemoryInputError
+from dashulya.memory._timing import search_trace
 from dashulya.observability import JsonLogFormatter
 
 
@@ -43,6 +45,474 @@ class TestAgentTracing:
         )
         self.event = ModelRequest(parts=[TextInput("PRIVATE REQUEST")])
         self.trace = ReplyTrace(self.event, self.context)
+
+    @pytest.mark.parametrize(
+        ("calls", "entry_tools", "entry_operations"),
+        [
+            (
+                [
+                    ToolCallEvent(
+                        "search_memory", arguments=json.dumps({"query": "Обзор недели"})
+                    )
+                ],
+                ["search_memory"],
+                ["hybrid_search"],
+            ),
+            (
+                [
+                    ToolCallEvent(
+                        "chat_history",
+                        arguments=json.dumps({"sql": ["SELECT count(*) FROM messages"]}),
+                    )
+                ],
+                ["chat_history"],
+                ["sql"],
+            ),
+            (
+                [
+                    ToolCallEvent(
+                        "search_memory",
+                        arguments=json.dumps({
+                            "memory_id": "source:0123456789abcdef01234567:17"
+                        }),
+                    )
+                ],
+                ["search_memory"],
+                ["source_lookup"],
+            ),
+            (
+                [
+                    ToolCallEvent(
+                        "search_memory", arguments=json.dumps({"query": "Обзор недели"})
+                    ),
+                    ToolCallEvent(
+                        "chat_history",
+                        arguments=json.dumps({"sql": ["SELECT count(*) FROM messages"]}),
+                    ),
+                ],
+                ["chat_history", "search_memory"],
+                ["hybrid_search", "sql"],
+            ),
+        ],
+    )
+    async def test_memory_entry_is_the_first_model_batch_not_completion_order(
+        self,
+        caplog: pytest.LogCaptureFixture,
+        calls: list[ToolCallEvent],
+        entry_tools: list[str],
+        entry_operations: list[str],
+    ) -> None:
+        async def turn(event: object, context: object) -> ModelResponse:
+            # An earlier non-memory step must not become the research entry.
+            await self.trace.on_llm_call(
+                AsyncMock(
+                    return_value=ModelResponse(
+                        tool_calls=ToolCallsEvent([ToolCallEvent("web_search")])
+                    )
+                ),
+                [self.event],
+                self.context,
+            )
+            await self.trace.on_llm_call(
+                AsyncMock(return_value=ModelResponse(tool_calls=ToolCallsEvent(calls))),
+                [self.event],
+                self.context,
+            )
+            for call in reversed(calls):
+                await self.trace.on_tool_execution(
+                    AsyncMock(return_value=ToolResultEvent.from_call(call, "{}")),
+                    call,
+                    self.context,
+                )
+            read = ToolCallEvent(
+                "read_sources",
+                arguments=json.dumps({
+                    "source_ids": ["source:0123456789abcdef01234567:17"]
+                }),
+            )
+            await self.trace.on_llm_call(
+                AsyncMock(return_value=ModelResponse(tool_calls=ToolCallsEvent([read]))),
+                [self.event],
+                self.context,
+            )
+            await self.trace.on_tool_execution(
+                AsyncMock(return_value=ToolResultEvent.from_call(read, "{}")),
+                read,
+                self.context,
+            )
+            return await self.trace.on_llm_call(
+                AsyncMock(return_value=ModelResponse(ModelMessage("Answer"))),
+                [self.event],
+                self.context,
+            )
+
+        with caplog.at_level("INFO", logger="dashulya.ai.agents.tracing"):
+            await self.trace.on_turn(turn, self.event, self.context)
+        records = [json.loads(JsonLogFormatter().format(r)) for r in caplog.records]
+        summaries = [r for r in records if r["message"] == "AI memory research completed"]
+        assert len(summaries) == 1
+        summary = summaries[0]
+        assert summary["memory_research"] == IsPartialDict(
+            entry_tools=entry_tools,
+            entry_operations=entry_operations,
+            entry_model_call_index=2,
+            steps=2,
+            model_calls=4,
+        )
+        tools = [r for r in records if r["message"] == "AI tool call started"]
+        assert [r["memory_step_index"] for r in tools] == [1] * len(calls) + [2]
+        assert [r["memory_call_index"] for r in tools] == [
+            *reversed(range(1, len(calls) + 1)),
+            len(calls) + 1,
+        ]
+        assert tools[-1]["memory_previous_step_tools"] == entry_tools
+        assert all(r["memory_entry_tools"] == entry_tools for r in tools)
+        assert all(r["reply_trace_id"] == summary["reply_trace_id"] for r in records)
+        assert "PRIVATE REQUEST" not in json.dumps(records)
+
+    async def test_research_logs_hit_roles_repeated_queries_and_partial_sql_results(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        sources = [f"source:0123456789abcdef01234567:{i}" for i in range(1, 5)]
+        payload = {
+            "hits": [
+                {
+                    "memory_id": sources[0],
+                    "score": 0.03125,
+                    "sources": sources[:2],
+                    "context": sources[1:3],
+                }
+            ],
+            "message_blocks": [
+                {
+                    "sources": {
+                        sources[0]: {
+                            "message_id": 1,
+                            "truncated": True,
+                            "next_offset": 3000,
+                        },
+                        sources[1]: {"message_id": 2},
+                        sources[2]: {"message_id": 3},
+                    },
+                    "text": "PRIVATE ORIGINAL BODY",
+                }
+            ],
+            "coverage": {
+                "source_count": 123,
+                "pending_blocks": 4,
+                "complete_history": False,
+                "notice": "PRIVATE COVERAGE BODY",
+            },
+        }
+        queries = [{"query": "Обзор недели", "after": "2026-11-02T00:00:00+03:00"}] * 2
+
+        async def turn(event: object, context: object) -> ModelResponse:
+            for arguments in queries:
+                call = ToolCallEvent("search_memory", arguments=json.dumps(arguments))
+                await self.trace.on_llm_call(
+                    AsyncMock(
+                        return_value=ModelResponse(tool_calls=ToolCallsEvent([call]))
+                    ),
+                    [self.event],
+                    self.context,
+                )
+                result = ToolResultEvent.from_call(
+                    call, external_input(json.dumps(payload), "memory")
+                )
+                assert (
+                    await self.trace.on_tool_execution(
+                        AsyncMock(return_value=result), call, self.context
+                    )
+                    is result
+                )
+            call = ToolCallEvent(
+                "chat_history",
+                arguments=json.dumps({
+                    "sql": [
+                        "SELECT source_id,text FROM messages LIMIT 50",
+                        "SELECT missing FROM messages",
+                    ]
+                }),
+            )
+            result = ToolResultEvent.from_call(
+                call,
+                external_input(
+                    json.dumps({
+                        "results": [
+                            {
+                                "query_index": 1,
+                                "outcome": "ok",
+                                "columns": ["source_id", "text"],
+                                "rows": [
+                                    [sources[0], "PRIVATE ORIGINAL BODY"],
+                                    [sources[3], sources[2]],
+                                ],
+                                "row_count": 2,
+                                "truncated": True,
+                                "truncation_reasons": ["rows"],
+                            },
+                            {
+                                "query_index": 2,
+                                "outcome": "error",
+                                "error": "PRIVATE SQL ERROR",
+                            },
+                        ]
+                    }),
+                    "memory",
+                ),
+            )
+            await self.trace.on_llm_call(
+                AsyncMock(return_value=ModelResponse(tool_calls=ToolCallsEvent([call]))),
+                [self.event],
+                self.context,
+            )
+            await self.trace.on_tool_execution(
+                AsyncMock(return_value=result), call, self.context
+            )
+            return ModelResponse()
+
+        with caplog.at_level("INFO", logger="dashulya.ai.agents.tracing"):
+            await self.trace.on_turn(turn, self.event, self.context)
+        records = [json.loads(JsonLogFormatter().format(r)) for r in caplog.records]
+        tools = [r for r in records if r["message"] == "AI tool call completed"]
+        assert tools[0]["memory_result"] == {
+            "hit_count": 1,
+            "primary_source_count": 2,
+            "context_source_count": 2,
+            "hits": [
+                {
+                    "memory_id": sources[0],
+                    "score": 0.03125,
+                    "sources": sources[:2],
+                    "context": sources[1:3],
+                }
+            ],
+            "coverage": {
+                "source_count": 123,
+                "pending_blocks": 4,
+                "complete_history": False,
+            },
+            "truncated_source_count": 1,
+        }
+        assert [r["source_count"] for r in tools] == [3, 3, 2]
+        assert [r["new_source_count"] for r in tools] == [3, 0, 1]
+        assert [r["memory_repeat_call"] for r in tools] == [False, True, False]
+        assert tools[2]["memory_result"] == {
+            "queries": [
+                {
+                    "query_index": 1,
+                    "outcome": "ok",
+                    "row_count": 2,
+                    "truncated": True,
+                    "truncation_reasons": ["rows"],
+                },
+                {"query_index": 2, "outcome": "error"},
+            ]
+        }
+        assert tools[2]["source_ids"] == [sources[0], sources[3]]
+        summary = records[-1]["memory_research"]
+        assert summary == IsPartialDict(
+            calls={"search_memory": 2, "chat_history": 1},
+            outcomes={"ok": 3},
+            repeated_calls=1,
+            source_count=4,
+            sql_error_count=1,
+            truncated_calls=3,
+            result_chars=sum(r["result_chars"] for r in tools),
+        )
+        assert "PRIVATE" not in json.dumps(records)
+
+    @pytest.mark.parametrize(
+        ("payload", "observable"),
+        [
+            (
+                '{"results":[{"columns":["text"],"rows":[["source:0123456789abcdef01234567:1"]]}]}',
+                False,
+            ),
+            ('{"hits":[null],"message_blocks":[null],"coverage":null}', False),
+            ("not json", False),
+            ('{"hits":[],"coverage":{"pending_blocks":5}}', True),
+        ],
+    )
+    async def test_missing_source_identities_and_malformed_diagnostics_are_explicit(
+        self, caplog: pytest.LogCaptureFixture, payload: str, observable: bool
+    ) -> None:
+        call = ToolCallEvent("search_memory", arguments='{"query":null}')
+        result = ToolResultEvent.from_call(call, payload)
+        with caplog.at_level("INFO", logger="dashulya.ai.agents.tracing"):
+            returned = await self.trace.on_tool_execution(
+                AsyncMock(return_value=result),
+                call,
+                self.context,
+            )
+        assert returned is result
+        record = json.loads(JsonLogFormatter().format(caplog.records[-1]))
+        assert record["source_count"] == 0
+        assert record["source_ids_observable"] is observable
+        assert record["memory_operation"] == "invalid_arguments"
+
+    @pytest.mark.parametrize(
+        "error", [RuntimeError("PRIVATE FAILURE"), asyncio.CancelledError()]
+    )
+    async def test_interrupted_research_is_summarized_and_next_turn_starts_fresh(
+        self, caplog: pytest.LogCaptureFixture, error: BaseException
+    ) -> None:
+        call = ToolCallEvent("search_memory", arguments='{"query":"week"}')
+
+        async def turn(event: object, context: object) -> ModelResponse:
+            await self.trace.on_tool_execution(
+                AsyncMock(side_effect=error), call, self.context
+            )
+            raise AssertionError
+
+        with caplog.at_level("INFO", logger="dashulya.ai.agents.tracing"):
+            with pytest.raises(type(error)):
+                await self.trace.on_turn(turn, self.event, self.context)
+            interrupted = json.loads(JsonLogFormatter().format(caplog.records[-1]))
+            self.trace = ReplyTrace(self.event, self.context)
+            await self.trace.on_turn(
+                AsyncMock(return_value=ModelResponse()), self.event, self.context
+            )
+            # A turn without memory must not inherit a research summary.
+            assert (
+                json.loads(JsonLogFormatter().format(caplog.records[-1])) == interrupted
+            )
+            await self.trace.on_tool_execution(
+                AsyncMock(return_value=ToolResultEvent.from_call(call, '{"hits":[]}')),
+                call,
+                self.context,
+            )
+        next_call = json.loads(JsonLogFormatter().format(caplog.records[-1]))
+        expected = "cancelled" if isinstance(error, asyncio.CancelledError) else "error"
+        assert interrupted["outcome"] == expected
+        assert interrupted["memory_research"]["outcomes"] == {expected: 1}
+        assert next_call["reply_trace_id"] != interrupted["reply_trace_id"]
+        assert next_call["memory_step_index"] == 1
+        assert next_call["memory_repeat_call"] is False
+        assert "PRIVATE FAILURE" not in json.dumps(interrupted)
+
+    async def test_parallel_search_timings_keep_their_tool_call_identity(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        calls = [
+            ToolCallEvent("search_memory", arguments=json.dumps({"query": q}))
+            for q in ("one", "two")
+        ]
+        ready = asyncio.Event()
+        timings = []
+
+        async def backend(call: ToolCallEvent, context: object) -> ToolResultEvent:
+            if call.id == calls[0].id:
+                ready.set()
+            await ready.wait()
+            with search_trace(
+                MemoryAccess(
+                    -123, False, before=datetime(2026, 10, 27, tzinfo=UTC), before_id=7
+                )
+            ):
+                await asyncio.sleep(0)
+            # Production handlers format while emitting, inside the tool context.
+            timings.append(json.loads(JsonLogFormatter().format(caplog.records[-1])))
+            return ToolResultEvent.from_call(call, '{"hits":[]}')
+
+        with caplog.at_level("INFO"):
+            await self.trace.on_llm_call(
+                AsyncMock(return_value=ModelResponse(tool_calls=ToolCallsEvent(calls))),
+                [self.event],
+                self.context,
+            )
+            await asyncio.gather(
+                *(
+                    self.trace.on_tool_execution(backend, call, self.context)
+                    for call in calls
+                )
+            )
+            serial = ToolCallEvent("search_memory", arguments='{"query":"three"}')
+            await self.trace.on_llm_call(
+                AsyncMock(
+                    return_value=ModelResponse(tool_calls=ToolCallsEvent([serial]))
+                ),
+                [self.event],
+                self.context,
+            )
+            await self.trace.on_tool_execution(backend, serial, self.context)
+            # A background search after the tool must not retain its correlation.
+            with search_trace(MemoryAccess(-123, False)):
+                pass
+            timings.append(json.loads(JsonLogFormatter().format(caplog.records[-1])))
+        records = [json.loads(JsonLogFormatter().format(r)) for r in caplog.records]
+        stages = timings
+        starts = [r for r in records if r["message"] == "AI tool call started"]
+        assert {r["tool_call_id"] for r in stages[:-1]} == {
+            call.id for call in [*calls, serial]
+        }
+        for stage in stages[:-1]:
+            start = next(r for r in starts if r["tool_call_id"] == stage["tool_call_id"])
+            assert stage["reply_trace_id"] == start["reply_trace_id"]
+            assert stage["model_call_index"] == start["model_call_index"]
+            assert stage["memory_step_index"] == start["memory_step_index"]
+        assert "tool_call_id" not in stages[-1]
+
+    async def test_source_pages_log_continuations_and_reuse_without_source_bodies(
+        self, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        root, reply, missing = [
+            f"source:0123456789abcdef01234567:{i}" for i in range(1, 4)
+        ]
+        call = ToolCallEvent(
+            "read_sources", arguments=json.dumps({"source_ids": [root, missing]})
+        )
+        payload = {
+            "results": [
+                {
+                    "source_id": root,
+                    "status": "ok",
+                    "messages": [root, reply],
+                    "next_offset": 2,
+                },
+                {
+                    "source_id": missing,
+                    "status": "not_found",
+                    "messages": [],
+                    "next_offset": None,
+                },
+            ],
+            "already_supplied": [root],
+            "message_blocks": [
+                {
+                    "sources": {
+                        reply: {"message_id": 2, "truncated": True, "next_offset": 3000}
+                    },
+                    "text": "PRIVATE BODY",
+                }
+            ],
+        }
+        with caplog.at_level("INFO", logger="dashulya.ai.agents.tracing"):
+            await self.trace.on_tool_execution(
+                AsyncMock(
+                    return_value=ToolResultEvent.from_call(
+                        call, external_input(json.dumps(payload), "memory")
+                    )
+                ),
+                call,
+                self.context,
+            )
+        record = json.loads(JsonLogFormatter().format(caplog.records[-1]))
+        assert record["memory_result"] == {
+            "pages": [
+                {"source_id": root, "status": "ok", "message_count": 2, "next_offset": 2},
+                {
+                    "source_id": missing,
+                    "status": "not_found",
+                    "message_count": 0,
+                    "next_offset": None,
+                },
+            ],
+            "already_supplied_count": 1,
+            "truncated_source_count": 1,
+        }
+        assert record["source_ids"] == [root, reply]
+        assert "PRIVATE BODY" not in json.dumps(record)
 
     @pytest.mark.parametrize(
         ("prompt", "cached", "hit", "percentage"),

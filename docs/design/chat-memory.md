@@ -365,8 +365,11 @@ counts and milliseconds for canonical coverage, SQL selection, retrieval,
 lexical preparation/ranking, vector availability, query embedding, dense ranking,
 index coverage and supporting context. Retrieval includes its nested ranking
 and context stages; these durations are not additive. Events carry the trusted chat/request,
-total duration and success/error/cancellation outcome, without query text or
-source bodies. SQL history retains its separate explicit query logging above.
+total duration and success/error/cancellation outcome, without source bodies.
+The enclosing tool trace records bounded, redacted arguments, the first
+memory-tool batch, subsequent rounds and result diagnostics; see
+[memory research logs](memory-research-logging.md) for fields and interpretation.
+SQL history retains its separate explicit query logging above.
 
 The same reply path accepts sticker messages and direct-reply stickers. Static
 stickers use their image bytes; animated and video stickers use Telegram's
@@ -564,6 +567,8 @@ candidate does not satisfy the complete specification.
   reference project by `@nyxandro`.
 - **Miya:** [ilkruglov/osinara](https://github.com/ilkruglov/osinara), Ilya Kruglov's
   fork; the repository retains the name `osinara`.
+- **Iva:** [smixs/iva-agent](https://github.com/smixs/iva-agent), a self-hosted
+  Telegram assistant with layered memory and an Obsidian-compatible vault.
 
 Before borrowing their memory or message-search designs, inspect current source
 and record the reviewed commits in local working notes. Distinguish original

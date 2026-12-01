@@ -3,7 +3,9 @@ import logging
 import os
 import re
 import traceback
-from collections.abc import Iterable
+from collections.abc import Generator, Iterable
+from contextlib import contextmanager
+from contextvars import ContextVar
 from copy import copy
 from datetime import UTC, datetime
 from logging.handlers import RotatingFileHandler
@@ -12,6 +14,32 @@ from typing import Any
 
 from dashulya.domain.memory import MemoryInputError
 from dashulya.domain.messages import ReplyRequest
+
+_tool_context: ContextVar[dict[str, object] | None] = ContextVar(
+    "tool_log_context", default=None
+)
+
+
+@contextmanager
+def tool_log_context(fields: dict[str, object]) -> Generator[None]:
+    token = _tool_context.set({
+        key: fields[key]
+        for key in (
+            "reply_trace_id",
+            "tool_call_id",
+            "model_call_index",
+            "memory_step_index",
+            "update_id",
+            "ephemeral_message_id",
+            "is_whisper",
+        )
+        if key in fields
+    })
+    try:
+        yield
+    finally:
+        _tool_context.reset(token)
+
 
 _CONTEXT_FIELDS = (
     "chat_id",
@@ -37,6 +65,18 @@ _CONTEXT_FIELDS = (
     "source_count",
     "new_source_count",
     "model_call_index",
+    "reply_trace_id",
+    "memory_call_index",
+    "memory_step_index",
+    "memory_operation",
+    "memory_entry_tools",
+    "memory_previous_step_tools",
+    "memory_research",
+    "memory_repeat_call",
+    "memory_result",
+    "source_ids",
+    "source_ids_truncated",
+    "source_ids_observable",
     "input_chars_delta",
     "prompt_tokens_delta",
     "validation_errors",
@@ -187,6 +227,7 @@ class JsonLogFormatter(logging.Formatter):
             "logger": record.name,
             "pid": os.getpid(),
             "message": safe_record.getMessage(),
+            **(_tool_context.get() or {}),
         }
         for field in _CONTEXT_FIELDS:
             if hasattr(record, field):

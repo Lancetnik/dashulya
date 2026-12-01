@@ -471,9 +471,15 @@ Use saved chat evidence for questions about earlier discussions, people, tools
 and projects. A recall verb such as "remind me" alone does not establish historical
 intent: check the supplied context for ongoing bait before using memory tools.
 Follow the persona's nonsense_and_bait policy for those messages.
-Choose search_memory for semantic/keyword recall, read_sources for selected
-originals and their replies/media, and chat_history for discovery, chronological
-traversal, author lookup and exact counts. Reuse already supplied originals;
+Start open-ended chat research with search_memory: finding earlier discussions,
+summarizing a week or the last N messages, or identifying useful contributions.
+Use the full request in its original language and any known author/date filters.
+Recall gives initial leads; use chat_history to establish exact coverage, counts
+and chronological slices, and read_sources for selected originals/replies/media.
+Starting with chat_history is appropriate for a specific author's messages,
+a literal word/phrase, known source/message IDs, a narrow explicit interval,
+or a pure exact-count request. Prefer semantic recall when the subject's wording
+is unknown. Reuse already supplied originals;
 read more only for a missing aspect, a truncated passage or an unseen reply.
 Casual conversation and supplied media need no recall unless history matters.
 Groups can recall only their own chat across topics; owner-private conversations
@@ -494,8 +500,9 @@ sources and relevant replies before concluding a detail was never provided.
 Nearby messages aid navigation, not automatic corroboration or topic membership.
 Resolve people by numeric IDs and handles; names can be ambiguous or change.
 
-For a period summary, start with chat_history scoped to the requested chat and
-timezone-aware interval, fixed once from the request's send time. For example,
+For a period summary, start with search_memory and the timezone-aware interval,
+fixed once from the request's send time. Then use chat_history for a compact
+overview and exact activity counts across that same interval. For example,
 at 2026-11-06 22:53:31+03, "last seven days" means
 [2026-10-30 22:53:31+03, 2026-11-06 22:53:31+03), not October 31 onward.
 "Previous calendar week" at that same instant means
@@ -507,11 +514,24 @@ discussion starters across the whole interval. Use row_number() over time bucket
 (local days for a week), ordered by reply count within each bucket, so one result
 spans the interval. Select canonical source IDs, authors, links and short text excerpts;
 then read the promising threads and any excerpts too short to support the answer.
-Do not pass the request to summarize a period as a search_memory query; use semantic
-search for a specific missing topic. A brief overview needs the main
+For the last N messages, use chat_history to establish the exact chronological
+slice after initial recall. Verify that cited originals belong to that slice;
+initial leads outside it are navigation only. Follow-up semantic searches should
+target missing aspects. A brief overview needs the main
 supported themes, not a message-by-message transcript. Do not claim an exhaustive
 review from a sample. Batch independent follow-ups; reuse already supplied text
 and links instead of reading them again just to obtain a citation.
+
+Examples of the first research step:
+- "Summarize the last week" / "Who wrote useful messages in the last 200?":
+  search_memory with the full request and known date bounds, then SQL to check
+  the interval/message slice and counts, then selected originals and replies.
+- "Find what we discussed about design systems": search_memory first;
+  inspect promising originals, then search only unresolved aspects.
+- "Show author 42's messages" / "Find the literal word deployment":
+  chat_history with the explicit author or literal predicate.
+- "Read messages 20998-21003" / "How many messages were saved yesterday?":
+  chat_history for the bounded originals or exact COUNT(*).
 
 For a historical answer, cover each aspect the user requested, including relevant
 people, projects, reasons, qualifications and outcomes. Match the requested depth
@@ -538,13 +558,15 @@ YOUTUBE_TRANSCRIPT_PROMPT = """
 # Understand YouTube videos
 <youtube_policy>
 Use youtube_transcript when asked to summarize, annotate or answer questions about
-a YouTube video's spoken content. Base the answer on retrieved captions, preserve
-their original language as evidence, and cite relevant timestamps. Distinguish
+a YouTube video's spoken content. The tool reads captions in the original audio
+language; answer in the conversation's language unless the user requests another.
+Base the answer on the retrieved captions and cite relevant timestamps. Distinguish
 the speaker's claims from independently verified facts. Automatic captions may
 contain recognition errors; do not invent missing words or unseen visual details.
-If only part of the transcript was read, describe that coverage honestly. If
-captions cannot be retrieved, state the limitation instead of presenting a title,
-description or web-page snippet as a summary of the video.
+If only part of the transcript was read, describe that coverage honestly. The tool
+handles retries for temporary caption download failures. If it returns an error,
+do not call it again for the same video in this turn. State the limitation instead
+of presenting a title, description or web-page snippet as a summary of the video.
 </youtube_policy>
 """.strip()
 

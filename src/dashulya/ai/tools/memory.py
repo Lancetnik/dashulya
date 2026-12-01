@@ -60,8 +60,10 @@ async def search_memory(
     The current group is bound to the trusted session; never supply a chat selector.
     Hits distinguish primary sources from supporting reply/nearby
     context, which may have other authors/dates inside the authorized snapshot.
-    Check coverage and pending blocks. Inspect full sources and images with
-    chat_history(sql=["SELECT * FROM messages WHERE source_id = 'returned source ID' LIMIT 1"]).
+    Start broad chat research and period summaries here, then use chat_history
+    for exact counts/coverage and read_sources for selected originals/replies/media.
+    Check coverage and pending blocks. A memory_id lookup reads a known source;
+    it does not run a new hybrid search.
     Failures return an error string, not an empty result. Correct invalid arguments;
     for an unavailable recall backend, try chat_history for canonical originals.
 

@@ -351,16 +351,18 @@ It also registers `youtube_transcript`. Its injected `YouTubeTranscripts` servic
 and HTTP client live in the application scope and are closed by `AgentProvider`.
 The service retrieves video metadata through a cancellable, bounded yt-dlp
 subprocess and downloads only the selected JSON3 captions. The child embeds
-yt-dlp's Python interface and emits only video identity and caption metadata,
-retaining one JSON3 URL per language before serialization. The parent's size
-bound applies to this projection, so large multiaudio format lists never cross
-the process interface or enter the cache. Local size limits return
-`source_too_large` separately from provider failures.
-It keeps at most eight
-video metadata records and eight transcripts for 15 minutes. Metadata is shared
-across language selections, including unavailable-language results; default and
-explicit selection of the same caption language share one transcript. The tool
-returns compact `[seconds] text` lines, with up to 60,000 characters per page and
+yt-dlp's Python interface and projects the original audio language and direct
+JSON3 caption URLs; it discards automatic translations. Large multiaudio format
+lists never cross the process interface. The model cannot select a caption language.
+When yt-dlp does not identify the original audio, the tool uses unambiguous caption
+metadata or reports that it could not identify the original caption track.
+Local size limits return `source_too_large` separately from provider failures.
+The tool keeps at most eight successful transcripts for 15 minutes; failed reads
+are not cached. A transient caption download failure allows one retry within the
+original deadline. It honors `Retry-After` up to five seconds; longer cooldowns
+are not waited out. Final HTTP status and known cooldown are logged without
+provider URLs or bodies. The agent does not repeat failed calls in the same turn.
+The tool returns compact `[seconds] text` lines, with up to 60,000 characters per page and
 segment offsets for continuation. It omits per-caption JSON field names and
 durations from model input while preserving every caption and its start time.
 No conversation identity is stored in this cache; these are public web sources,
