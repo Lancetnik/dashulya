@@ -3,6 +3,7 @@
 # ruff: file-ignore[import-private-name] -- Match production source blocks and normalization.
 
 import bisect
+import hashlib
 import json
 import math
 import statistics
@@ -15,7 +16,6 @@ from typing import Any
 from dashulya.domain.memory import OriginalMessage
 from dashulya.memory._unicode61 import tokens
 from dashulya.memory.hybrid import _blocks, _render
-from dashulya.memory.lexical import LexicalIndex
 
 
 def instant(value: str) -> datetime:
@@ -88,7 +88,7 @@ def documents(originals: Sequence[OriginalMessage], case: Case) -> list[Document
         text = "\n\n".join(_render(message) for message in block)
         selected.append(
             Document(
-                LexicalIndex.key(text),
+                hashlib.sha256(("unicode61-v1:" + text).encode()).hexdigest(),
                 text,
                 tuple(tokens(text)),
                 anchor.collection,

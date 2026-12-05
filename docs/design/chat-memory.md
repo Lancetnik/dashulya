@@ -503,26 +503,20 @@ connection pool, shared by message capture, group tracking, original reads,
 lexical search and pgvector. Original-message writes commit before routing;
 indexing is independent. `embeddings` stores normalized `vector(512)` values
 under the existing content key, including model, dimensions and bounded payload.
-Native exact inner-product SQL ranks only allowed block keys, with stable ties.
-No ANN index is used: all authorized candidates participate before `LIMIT`.
-
-`lexical_snapshots` records immutable ParadeDB tables in a separate derived
-schema selected by `lexical_cache_config`. Native BM25 statistics belong to each
-chat's authorized block corpus. Unicode 6.1 category/folding tables normalize
-block text before indexing. RRF and source diversity operate on bounded
-candidate rankings in Python; vectors are never loaded for a Python scan.
-Metadata/block construction and tokenization run off the event loop.
+`lexical_cache_config` selects the separate schema for persistent per-chat
+BM25 and HNSW indexes. Background preparation updates changed reply blocks and
+their coverage metadata. Recall filters candidates by scope and cutoff before
+combining bounded rankings; see [ADR 0009](../adr/0009-rank-persistent-search-documents-in-postgresql.md).
 
 `HybridChatMemory` coordinates internal modules with separate responsibilities:
 `_indexing.IndexingWorker` prepares current message/reply-block payloads using
-bounded provider batches; `_engines.EngineCache` leases bounded metadata engines;
+bounded provider batches; `SearchIndex` maintains the derived tables;
 `_recall.ScopedRecall` handles authorized recall and direct source reads. Canonical
-history stays available independently of all three. Completed preparation
-invalidates engines for new searches while active leases finish on their snapshot.
+history stays available independently of all three.
 Completed batches persist across cancellation and restarts. Acknowledgement covers only the captured revision; newer edits remain
 pending. The worker checks pending work every two seconds and pauses after
 failures. Provider errors are redacted. Cached vectors participate only through
-authorized current block keys; native snapshots follow the bounded cache policy.
+authorized current blocks.
 
 Administrative migrations initialize and upgrade the schema. Runtime startup
 verifies the migration journal and attempts preparation. A provider failure

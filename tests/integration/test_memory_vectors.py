@@ -54,18 +54,3 @@ class TestEmbeddingCache:
         await cache.vectors(["a" * 12000 + "b"])
         assert embed.await_count == 1
         assert await cache.vectors(["a" * 12001], load_vectors=False) == {}
-
-    async def test_native_search_limits_to_allowed_keys_and_preserves_zero_vector_ties(
-        self,
-    ) -> None:
-        cache = EmbeddingCache(self.database, AsyncMock())
-        await cache.put({
-            "best": vector(1),
-            "opposite": vector(-1),
-            "orthogonal": vector(0, 1),
-            "zero": vector(0),
-        })
-        assert await cache.nearest(
-            ["opposite", "orthogonal", "zero", "best"], vector(1), limit=4
-        ) == ["best", "orthogonal", "zero", "opposite"]
-        assert await cache.nearest(["opposite", "zero"], vector(1), limit=1) == ["zero"]

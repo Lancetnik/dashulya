@@ -5,7 +5,6 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
-from psycopg.types.json import Jsonb
 
 from dashulya.database import Database
 from dashulya.domain.memory import MemoryAccess, MemoryMessage, OriginalMessage
@@ -470,21 +469,10 @@ class TestCanonicalHistory:
         with pytest.raises(ValueError, match="outside"):
             await self.group.originals(chat=archive)
 
-    async def test_coverage_reports_scoped_saved_imported_bounds_without_global_metadata(
+    async def test_coverage_reports_scoped_saved_imported_bounds(
         self,
     ) -> None:
         imported = self.imported()
-        async with self.database.connection() as connection:
-            await connection.execute(
-                "INSERT INTO source_snapshots(source_key,metadata) VALUES (%s,%s)",
-                (
-                    "a" * 64,
-                    Jsonb({
-                        "first_message_at": "1900-01-01T00:00:00Z",
-                        "last_message_at": "2999-01-01T00:00:00Z",
-                    }),
-                ),
-            )
         await self.live.record(self.message(3, sent_at=NOW + timedelta(seconds=1)))
         await self.live.record(self.message(4, sent_at=NOW + timedelta(days=50)))
         await self.live.record(
@@ -503,8 +491,6 @@ class TestCanonicalHistory:
             "imported",
         }
         assert {p["chat"] for p in coverage["known_periods"]} == {f"telegram:{GROUP}"}
-        assert "1900-" not in str(coverage)
-        assert "2999-" not in str(coverage)
         assert str(OTHER) not in str(coverage)
         assert not coverage["complete"]
 

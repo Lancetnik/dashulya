@@ -472,6 +472,11 @@ Set `MIGRATION_DATABASE_URL` and `POSTGRES_APP_PASSWORD` in `.env` before this
 command. Repeating it checks applied migration checksums and updates the runtime
 password without rerunning migrations. Do not edit an applied SQL file: add a new
 numbered migration. Runtime startup refuses a missing or outdated schema.
+
+Before upgrading an existing database to migration `0013`, back up
+`source_snapshots` and `legacy_records` if you need the old import metadata or
+legacy knowledge records. The migration drops both tables; it does not delete
+imported messages or collections.
 The target database is dedicated to Dashulya: the role migration revokes PUBLIC
 CREATE on its application schema and PUBLIC execution of `pg_catalog.set_config`.
 The reader role is NOLOGIN and entered with SET LOCAL ROLE; it needs no password.
@@ -497,10 +502,9 @@ The [database image](Dockerfile.postgres) adds ParadeDB to PostgreSQL 16 and
 preserves the existing pgvector 0.8.7 binaries and extension files. Migrations
 preserve originals and embeddings; the follow-up cleanup migration removes the
 retired SQL posting tables.
-Lexical indexes are built lazily or by background preparation for each chat's
-exact authorized snapshot, with eight idle snapshots retained on disk. A new
-snapshot has an index-building cost; repeated searches reuse it. See
-[the search decision](docs/adr/0008-use-chat-isolated-paradedb.md).
+Background preparation maintains persistent search indexes per chat. Migration
+`0014` removes the retired per-request snapshot cache without rebuilding the
+current indexes. See [the search decision](docs/adr/0009-rank-persistent-search-documents-in-postgresql.md).
 
 The database base image moves from Debian 12 to Debian 13. For an existing stand,
 stop the agent and any other writers, retain a full database backup, then start
@@ -521,7 +525,7 @@ docker compose down
 ```
 
 The [Compose file](docker-compose.yaml) persists originals, the registry, native
-search snapshots and embeddings in `var/postgres/`, and logs in `var/logs/`. PostgreSQL
+search indexes and embeddings in `var/postgres/`, and logs in `var/logs/`. PostgreSQL
 has no published host port. These directories survive container recreation and
 are excluded from Git. Back up the running database with `pg_dump`; copy its data
 directory only while PostgreSQL is stopped. Runtime, maintenance and storage

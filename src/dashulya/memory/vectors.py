@@ -116,21 +116,3 @@ class EmbeddingCache:
         return {
             text: values[self.key(text)] for text in texts if self.key(text) in values
         }
-
-    async def nearest(
-        self, keys: Sequence[str], query: list[float], *, limit: int
-    ) -> list[str]:
-        if not keys:
-            return []
-        # Unit vectors make native inner product equivalent to cosine ranking,
-        # preserving the previous dot=0 behavior for synthetic zero vectors.
-        vector = json.dumps(self._validated(query))
-        async with self.database.connection() as connection:
-            cursor = await connection.execute(
-                """SELECT e.cache_key FROM embeddings e
-                JOIN unnest(%s::text[]) WITH ORDINALITY AS allowed(cache_key,position)
-                    ON e.cache_key=allowed.cache_key
-                ORDER BY e.embedding <#> %s::vector,allowed.position LIMIT %s""",
-                (list(keys), vector, limit),
-            )
-            return [row["cache_key"] for row in await cursor.fetchall()]

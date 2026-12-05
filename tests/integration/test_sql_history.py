@@ -194,7 +194,7 @@ async def test_reader_has_no_base_table_write_or_setting_privileges(
         sql.SQL("SELECT * FROM {}").format(
             sql.Identifier(schema, "lexical_cache_config")
         ),
-        sql.SQL("SELECT * FROM {}").format(sql.Identifier(schema, "lexical_snapshots")),
+        sql.SQL("SELECT * FROM {}").format(sql.Identifier(schema, "search_pending")),
     ]:
         async with (
             await AsyncConnection.connect(
