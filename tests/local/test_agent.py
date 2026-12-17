@@ -321,7 +321,13 @@ class TestAgentAPI:
             ):
                 addressing = await container.get(GroupAddressing)
             recent = (
-                [{"role": "assistant", "text": "Here is yesterday's summary"}]
+                [
+                    {
+                        "role": "assistant",
+                        "text": "Here is yesterday's summary",
+                        "sent_at": "2026-10-25T00:00:00+00:00",
+                    }
+                ]
                 if continuation
                 else []
             )

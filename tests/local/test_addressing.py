@@ -1,6 +1,6 @@
 import json
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
@@ -19,6 +19,10 @@ MESSAGE = GroupMessage(
     sender_id=42,
     sender_name="Anna",
 )
+
+
+def assistant(text: str) -> dict[str, str]:
+    return {"role": "assistant", "text": text, "sent_at": MESSAGE.sent_at.isoformat()}
 
 
 @pytest.mark.parametrize("other_is_bot", [False, True])
@@ -62,7 +66,7 @@ async def test_continuation_action_selects_text_silence_or_a_direct_reaction(
 
     decision = await addressing.decide(
         MESSAGE,
-        recent_conversation=[{"role": "assistant", "text": "Earlier answer"}],
+        recent_conversation=[assistant("Earlier answer")],
     )
 
     assert decision.should_reply is (action is ContinuationAction.TEXT)
@@ -112,7 +116,7 @@ async def test_names_and_implicit_followups_use_distinct_classifiers(
     )
     recent = [
         {"role": "user", "text": "Summarize today's discussion"},
-        {"role": "assistant", "text": "Here is today's summary"},
+        assistant("Here is today's summary"),
     ]
 
     decision = await addressing.decide(message, recent_conversation=recent)
@@ -140,7 +144,7 @@ async def test_recent_answer_opens_classification_for_four_previous_messages(
     )
     recent = [
         {"role": "user", "text": "Saved group context"},
-        {"role": "assistant", "text": "My earlier answer"},
+        assistant("My earlier answer"),
         *(
             {"role": "user", "text": f"Participant message {number}"}
             for number in range(reply_position - 1)
@@ -162,7 +166,7 @@ async def test_recent_answer_still_requires_continuation_acceptance() -> None:
     )
     decision = await addressing.decide(
         MESSAGE,
-        recent_conversation=[{"role": "assistant", "text": "My earlier answer"}],
+        recent_conversation=[assistant("My earlier answer")],
     )
     assert not decision.should_reply
     assert decision.reason == "continuation_rejected"
@@ -281,7 +285,7 @@ class TestGroupAddressing:
         self.continuation_agent.ask.return_value.content.return_value = answer
         recent = [
             {"role": "user", "text": "Summarize yesterday's discussion"},
-            {"role": "assistant", "text": "Yesterday's summary"},
+            assistant("Yesterday's summary"),
         ]
         message = replace(MESSAGE, text="And for the whole week?")
 
@@ -296,6 +300,32 @@ class TestGroupAddressing:
         assert evidence["recent_conversation"] == recent
         assert "stream" not in self.continuation_agent.ask.call_args.kwargs
 
+    @pytest.mark.parametrize(
+        ("seconds", "expected"), [(180, True), (181, False), (-1, False)]
+    )
+    async def test_followup_from_another_sender_requires_a_fresh_answer(
+        self, seconds: int, expected: bool
+    ) -> None:
+        self.continuation_agent.ask.return_value.content.return_value = (
+            ContinuationAction.TEXT
+        )
+        message = replace(
+            MESSAGE,
+            sender_id=456,
+            text="Could you expand on the second point?",
+            sent_at=MESSAGE.sent_at + timedelta(seconds=seconds),
+        )
+        decision = await self.addressing.decide(
+            message,
+            recent_conversation=[
+                {"role": "user", "text": "Anna: Compare the two options"},
+                assistant("1. Local 2. Cloud"),
+            ],
+        )
+        assert decision.should_reply is expected
+        assert decision.reaction is None
+        assert self.continuation_agent.ask.await_count == int(expected)
+
     @pytest.mark.parametrize("continuation", [False, True])
     async def test_classifier_errors_propagate_to_the_delivery_handler(
         self, continuation: bool
@@ -308,7 +338,7 @@ class TestGroupAddressing:
                     MESSAGE,
                     text="And for the whole week?" if continuation else "Dashulya, help",
                 ),
-                recent_conversation=[{"role": "assistant", "text": "Earlier answer"}],
+                recent_conversation=[assistant("Earlier answer")],
             )
 
     @pytest.mark.parametrize(

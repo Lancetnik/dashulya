@@ -196,7 +196,10 @@ Groups use two separate AG2 classifiers with
   current message and its sender/time metadata, without history or a reply parent.
 - Messages without her name reach the thread continuation classifier when
   Dashulya answered among the four preceding observed messages in the same
-  group/topic. It chooses silence, a text response, or one of 👍 🤝 ❤ 😁 🎉 🙏.
+  group/topic and that answer is at most three minutes old by Telegram send time.
+  Any participant can continue her answer. Questions to the whole group or calls
+  to someone else should stay silent, even on the same topic.
+  It chooses silence, a text response, or one of 👍 🤝 ❤ 😁 🎉 🙏.
   Clear questions and task clarifications can require text; acknowledgments,
   thanks and brief feedback usually need only a reaction or silence.
   Unnamed replies to another human or bot are excluded before classification.
