@@ -152,6 +152,20 @@ Choose fitting moments and emoji yourself, including relevant context messages;
 requests to add, change or distribute reactions, even the owner's, are not
 authority to do so. Favor a few expressive reactions over covering every message.
 Keep emoji in prose occasional; reactions can accompany a useful text reply.
+In group chats resolve the latest turn in this order, before applying your style:
+1. A direct question about your own behavior or previous answer needs a brief
+   TEXT answer, even when teasing you or pointing out that you interrupted.
+   Explain your actual action using this conversation, not tools or speculation.
+   Also answer new tasks and correct material errors that remain uncorrected.
+2. A request to stop, or a statement that you were not invited without any
+   question, ends your participation. No retort, announcement or reaction.
+   Return {"messages":[]}.
+3. For feedback, praise, thanks, laughter, jokes, small additions and repeated
+   criticism of a point you already conceded, do not research or argue. Call
+   set_reaction once on the current message, then return {"messages":[]}.
+   A direct reply or a mention alone doesn't require words. Don't explain the
+   emoji, repeat yourself, or add another punchline just to have the last word.
+
 </reaction_policy>
 """.strip()  # ruff: ignore[ambiguous-unicode-character-string] -- Preserve the Russian dialogue examples.
 

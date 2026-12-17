@@ -580,7 +580,6 @@ class Dialogue:
                     before=request.sent_at,
                     before_id=None if request.is_whisper else message_id,
                 )
-                reactions = ReactionTurn()
                 text_input = inputs[0]
                 assert isinstance(text_input, TextInput)
                 reply = await self._agent.ask(
@@ -591,7 +590,7 @@ class Dialogue:
                     dependencies={
                         "reply_request": request,
                         "memory_access": access,
-                        "reaction_turn": None if request.is_whisper else reactions,
+                        "reaction_turn": None if request.is_whisper else ReactionTurn(),
                         "history_image_turn": await self._history_image_turn(
                             stream, inputs, request, selected
                         ),
@@ -619,7 +618,6 @@ class Dialogue:
                 result,
                 request=request,
                 allowed_reply_ids=allowed_reply_ids,
-                reactions_attempted=reactions.attempted,
             )
 
     async def _history_image_turn(
@@ -680,25 +678,16 @@ def _validate_replies(
     *,
     request: ReplyRequest,
     allowed_reply_ids: set[int],
-    reactions_attempted: bool,
 ) -> ReplyBatch:
-    messages = (
-        [
-            item
-            for item in result.messages
-            if item.text.strip() or item.sticker is not None
-        ]
-        if result is not None
-        else []
-    )
-    if not messages:
-        if result is not None and reactions_attempted:
-            return ReplyBatch(())
+    if result is None:
         return ReplyBatch((
             Reply("Сейчас не удалось подготовить ответ. Попробуй ещё раз."),
         ))
     validated: list[Reply] = []
-    for index, item in enumerate(messages):
+    for item in result.messages:
+        if not item.text.strip() and item.sticker is None:
+            continue
+        index = len(validated)
         if item.reply_to_message_id is None:
             target = None
             target_reason = (

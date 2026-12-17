@@ -352,7 +352,7 @@ class ReplyDelivery:
                     ),
                 )
         if not messages:
-            # Reaction outcomes were already handled within the agent's turn.
+            # Intentional silence or a reaction already handled within the turn.
             return
         delivery_started = perf_counter()
         progress = _DeliveryProgress()

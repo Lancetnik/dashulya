@@ -269,6 +269,11 @@ group context; null or an ID outside that selection defaults to the triggering
 message. Each message is rendered and sent separately; long text still splits
 into Telegram-sized chunks sharing that message's target. Only the reply text
 is sent to Telegram.
+In groups, direct questions, new tasks and material corrections call for text.
+Praise, laughter and feedback often need just a reaction, even in a direct reply.
+The agent should stay silent when asked to stop or told it was not addressed
+without a follow-up question. See the [reply action benchmark](evals/suites/reactions/README.md).
+
 The reply agent uses `set_reaction(message_id, emoji)` for all reactions.
 Instructions require it to react only on its own initiative, independently
 choosing whether to react, the target and the emoji. It is encouraged to react
@@ -285,8 +290,10 @@ including messages outside the selected reply context, and can react to several
 messages or combine reactions with a text reply. The tool description lists the
 standard Telegram reaction emoji; chat settings may restrict them further.
 The chat ID comes exclusively from the application's AG2 Context Variable;
-the model cannot choose another chat. A successful tool-only turn may finish
-without another message. Telegram enforces available emoji and chat permissions.
+the model cannot choose another chat. A valid empty reply (`{"messages":[]}`)
+sends no message, whether or not the agent used a reaction. A missing model
+result or a generation error still produces an error notice.
+Telegram enforces available emoji and chat permissions.
 Tool results report `sent`, `rejected`, `rate_limited` or `unknown`. A rate limit
 returns a safe explanation and Telegram's `retry_after` delay in seconds; the
 agent must wait at least that long before trying again and must not switch emoji

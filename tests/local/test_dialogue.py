@@ -279,7 +279,9 @@ class TestDialogue:
             "Sent at: 25 October 2026 (Sunday) 15:00:00\nAnna (Telegram user ID: 42; interlocutor):\nFresh"
         ]
 
-    async def test_failed_turn_can_be_retried_and_empty_reply_has_fallback(self) -> None:
+    async def test_failed_turn_can_be_retried_and_missing_result_has_fallback(
+        self,
+    ) -> None:
         self.ask.side_effect = TimeoutError("secret provider details")
         with pytest.raises(TimeoutError):
             await self.reply((42, None))

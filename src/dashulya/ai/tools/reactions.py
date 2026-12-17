@@ -11,7 +11,6 @@ from dashulya.domain.reactions import MessageReactions, ReactionResult
 
 @dataclass
 class ReactionTurn:
-    attempted: bool = False
     uncertain: dict[int, ReactionResult] = field(default_factory=dict)
     lock: asyncio.Lock = field(default_factory=asyncio.Lock)
 
@@ -26,7 +25,6 @@ class ReactionTurn:
             if message_id in self.uncertain:
                 return self.uncertain[message_id]
             result = await reactions.set(chat_id, message_id, emoji)
-            self.attempted = True
             if result.status == "unknown":
                 self.uncertain[message_id] = result
             return result
