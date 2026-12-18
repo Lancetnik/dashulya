@@ -219,15 +219,16 @@ async def load_source_image(
         }
     else:
         loaded = await image_turn.load(source)
-        item["image"] = {
+        metadata: dict[str, object] = {
             "source_id": source.source_id,
             "status": "already_supplied",
         }
+        item["image"] = metadata
         for image in loaded:
             if isinstance(image, ImageOmission):
-                item["image"]["status"] = image.reason
+                metadata["status"] = image.reason
             else:
-                item["image"].update(
+                metadata.update(
                     status="loaded",
                     untrusted=True,
                     preview_kind=image.preview_kind,

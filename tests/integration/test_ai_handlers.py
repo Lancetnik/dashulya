@@ -782,6 +782,7 @@ class TestAIHandler(_AIHandlerFixture):
         assert self.replies()[-1].text == "Hello <Anna> 💋"
 
     async def test_private_photo_and_image_document_reach_dialogue_as_bytes(self) -> None:
+        fields: dict[str, Any]
         for fields in (
             {"photo": PHOTO},
             {

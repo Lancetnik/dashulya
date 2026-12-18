@@ -79,6 +79,7 @@ pytest_add_cli_args = ["--no-cov"]
 pytest_add_cli_args_test_selection = ["tests/"]
 
 [tool.mypy]
+mypy_path = "src"
 files = ["src/dashulya", "tests", "evals/suites"]
 strict = true
 python_version = "3.14"
