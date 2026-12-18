@@ -132,7 +132,7 @@ observed agent traces.
 
 The adapter calls `agent.ask` with trusted session dependencies, records public
 typed stream events and grades them with `Trace`, `InMemoryTraceSource` and
-`evaluate_traces`. In locked AG2 1.2.1, `run_agent` cannot forward Dashulya's
+`evaluate_traces`. In AG2 1.4.4, `run_agent` cannot forward Dashulya's
 per-request `MemoryAccess`. The public trace-grading API preserves that boundary;
 see [AG2 evaluation runs](https://docs.ag2.ai/docs/user-guide/evaluation/runs/).
 

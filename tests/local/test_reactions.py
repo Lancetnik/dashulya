@@ -424,10 +424,9 @@ class TestReaction:
 
     async def test_model_cannot_override_chat_identity_in_tool_arguments(self) -> None:
         dialogue, _, _ = await self.dialogue(react(765432, chat_id=-456), reply_json(""))
-        await self.reply(dialogue)
-        assert [(method.chat_id, method.message_id) for method in self.reactions()] == [
-            (-123, 765432)
-        ]
+        with pytest.raises(ValueError, match="reserved parameter names: chat_id"):
+            await self.reply(dialogue)
+        assert not self.reactions()
 
     async def test_missing_or_invalid_context_variable_never_calls_telegram(
         self, subtests: pytest.Subtests
