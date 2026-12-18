@@ -10,8 +10,10 @@ from aiogram.types import Update, User
 from dashulya.database import Database
 from dashulya.database.migrate import migrate
 from dashulya.domain.groups import Group, GroupRegistry
+from dashulya.domain.memory import MemoryAccess
 from dashulya.main import create_container
 from dashulya.main.config import Settings
+from dashulya.memory.sql_history import SqlHistory
 from dashulya.storage.groups import GroupStore
 from tests.support import (
     TEST_API_KEY,
@@ -277,9 +279,62 @@ class TestGroupTracking:
             await self.message("/ping", chat=chat)
         self.requests.assert_not_awaited()
 
+    async def test_observed_roster_follows_membership_and_capture_scope(
+        self, database: Database
+    ) -> None:
+        async def rows() -> list[dict[str, Any]]:
+            result = await SqlHistory(database, MemoryAccess(-123, False)).query([
+                "SELECT user_id,username,joined_at IS NOT NULL AS joined FROM group_members ORDER BY user_id"
+            ])
+            assert result["results"][0]["outcome"] == "ok"
+            return cast("list[dict[str, Any]]", result["results"][0]["rows"])
+
+        participant = {**USER, "id": 88, "username": "guest"}
+
+        async def status(old: str, new: str) -> None:
+            await self.feed(
+                chat_member={
+                    "chat": GROUP_CHAT,
+                    "from": USER,
+                    "date": 1700000000,
+                    "old_chat_member": {"user": participant, "status": old},
+                    "new_chat_member": {
+                        "user": participant,
+                        "status": new,
+                        "until_date": 0,
+                    },
+                }
+            )
+
+        await status("left", "member")
+        await self.message("before", chat=GROUP_CHAT, **{"from": participant})
+        await self.message("/start", chat=GROUP_CHAT)
+        await self.message("/stop", chat=GROUP_CHAT)
+        other = {**GROUP_CHAT, "id": -456}
+        await self.message("/start", chat=other)
+        await self.message("/stop", chat=other)
+        await self.message("elsewhere", chat=other, **{"from": {**USER, "id": 89}})
+        owner = {"user_id": 42, "username": None, "joined": False}
+        assert await rows() == [owner]
+        await status("left", "member")
+        await status("left", "member")
+        await self.message("hello", chat=GROUP_CHAT, **{"from": participant})
+        assert await rows() == [
+            owner,
+            {"user_id": 88, "username": "guest", "joined": True},
+        ]
+        await status("member", "kicked")
+        assert await rows() == [owner]
+        await self.message("back", chat=GROUP_CHAT, **{"from": participant})
+        assert await rows() == [
+            owner,
+            {"user_id": 88, "username": "guest", "joined": False},
+        ]
+
     async def test_polling_subscribes_to_membership_updates(self) -> None:
         assert self.dispatcher.resolve_used_update_types() == [
             "callback_query",
+            "chat_member",
             "edited_message",
             "message",
             "my_chat_member",

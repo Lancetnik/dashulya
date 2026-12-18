@@ -146,11 +146,17 @@ a participant's messages and count in one batch, plus an owner-private group
 selection by handle. Use `ORDER BY` with ID bounds
 or LIMIT/OFFSET for pagination; use COUNT(*) for exact saved counts. No embedding provider is needed.
 
-The application creates a security-barrier temporary view containing only the
+A second security-barrier temporary view, `group_members`, exposes current
+observed participants with their profile and nullable `joined_at`, scoped to
+the group (all known groups in owner-private). Base membership and user tables
+are not accessible. Unlike message history, this roster describes the current
+transaction snapshot, not membership at a historical cutoff.
+
+For `messages`, the application creates a security-barrier temporary view containing only the
 trusted session's authorized originals through its fixed request cutoff. Groups
 read their own chat across topics; owner-private access retains its existing
 federated scope. Late edits and post-cutoff messages remain unavailable. Then
-SQL executes as `dashulya_history_reader`, which has SELECT only on that view,
+SQL executes as `dashulya_history_reader`, which has SELECT only on the two scoped views,
 no base-table grants and no privileged role memberships. Every outcome rolls
 back view creation, role and settings. A batch uses one connection and a
 repeatable-read snapshot. Per-query savepoints recover SQL failures without

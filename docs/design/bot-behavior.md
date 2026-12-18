@@ -264,6 +264,24 @@ without execution, tools or workaround code, even after earlier compliance.
 Conceptual explanations, factual checks and meaningful counts of saved messages
 remain supported.
 
+## Observed participants
+
+From the owner's first `/start`, keep the current **observed** roster even while
+replies are paused. Telegram `chat_member` updates (requires bot administrator
+status) and join/leave service messages add or remove the affected account.
+Restrictions count as membership only while `is_member` is true. An ordinary
+new message also establishes its actual sender's membership, without inventing
+a join date. Edits, archived originals, forwarded authors, anonymous administrators
+and channel identities do not establish user membership. `/ban` only changes
+Dashulya's blacklist; it is not a Telegram ban. Supergroup migration carries
+the roster forward; Dashulya's own departure clears it.
+
+`chat_history` exposes the current `group_members` view in the same chat scope
+as `messages`. It is not a membership log or a complete Telegram listing:
+unobserved silent members and missed updates are possible. Counting `joined_at`
+counts observed joins of **remaining** members only. Check `is_bot=false` when
+counting humans.
+
 ## Group registry
 
 Preserve observed groups across restarts, refresh names, remove departed groups

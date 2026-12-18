@@ -248,7 +248,7 @@ async def chat_history(
         Field(
             min_length=1,
             max_length=5,
-            description="Independent PostgreSQL SELECT or WITH ... SELECT queries over messages. Use a one-element list for one query.",
+            description="Independent PostgreSQL SELECT or WITH ... SELECT queries over messages or group_members. Use a one-element list for one query.",
         ),
     ],
     *,
@@ -284,6 +284,13 @@ async def chat_history(
         archive_key TEXT NULL               -- Import reference.
     )
     ```
+    group_members(chat_id, user_id, display_name, username, is_bot, joined_at) is the
+    current observed roster, not historical membership. It may miss silent users
+    or departures Telegram did not deliver. joined_at is NULL for message-only
+    observations. Count known current humans with SELECT count(*) FROM group_members
+    WHERE is_bot=false. Join messages on chat_id AND author_id=user_id. Both views
+    have the same chat scope; only messages has a historical request cutoff.
+
     In groups, messages already contains only the current group; omit chat-selection
     WHERE predicates. In owner-private conversations, narrow to the requested group
     with chat_id = -100123 or chat_username = 'example_chat'. Use chat only with an

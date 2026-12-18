@@ -1,4 +1,5 @@
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Literal, Protocol
 
 type ReplyAudience = Literal["all", "admins"]
@@ -16,7 +17,19 @@ class Group:
     capture_enabled: bool = False
 
 
+@dataclass(frozen=True)
+class MemberObservation:
+    user_id: int
+    display_name: str
+    username: str | None
+    is_bot: bool
+    observed_at: datetime
+    state: Literal["present", "joined", "absent"]
+
+
 class GroupRepository(Protocol):
+    async def observe_member(self, chat_id: int, member: MemberObservation) -> None: ...
+
     async def remember(
         self, group: Group, *, previous_chat_id: int | None = None
     ) -> None: ...
@@ -65,6 +78,9 @@ class GroupRegistry:
             )
         else:
             await self._store.remember(group, previous_chat_id=migrated_from)
+
+    async def observe_member(self, chat_id: int, member: MemberObservation) -> None:
+        await self._store.observe_member(chat_id, member)
 
     async def membership(self, group: Group, *, present: bool) -> None:
         if present:
