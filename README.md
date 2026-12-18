@@ -62,8 +62,11 @@ This does not analyze the video images or transcribe audio.
   cache or Telegram when a file reference is available.
 - **Search the web.** With `KEENABLE_API_KEY` configured, find current public information
   through Keenable and read source pages, with links in the answer.
-- **Run Python calculations.** Use OpenAI's hosted Code Interpreter through
-  AG2's [built-in `CodeExecutionTool`](https://docs.ag2.ai/docs/user-guide/tools/builtin_tools/#code-execution).
+- **Check calculations.** The reply agent runs a subset of Python locally with
+  [Monty](https://github.com/pydantic/monty), without host files, network access
+  or third-party packages. Successful `run_code` calls share variables, imports
+  and functions while generating one reply. The next request starts empty, even
+  in the same private conversation. Code and results still go to the model.
 - **Keep track of groups.** List groups the bot has observed, preserving the
   registry across restarts.
 
@@ -391,7 +394,9 @@ Missing cache usage yields null, not a reported cache miss; the percentage is
 also null when the input total is missing or zero. A hit can cover only part of
 the input. Tool rounds produce separate model-call records with the same
 chat/message correlation; their percentages are not added together.
-An AG2 observer logs provider-hosted tools, including Code Interpreter, as
+`run_code` is a function tool: its duration is measured locally and its code
+and output are excluded from tool logs.
+An AG2 observer logs provider-hosted tools as
 `AI builtin tool call observed` and `AI builtin tool result observed`, with
 `tool_name`, `tool_call_id`, chat/message IDs and `tool_status` when supplied.
 These events arrive with the provider response and do not measure execution
@@ -415,7 +420,8 @@ excluded. History SQL is logged explicitly: `chat_history` tool events include
 the `sql` list and call ID; `History SQL query started/completed` events add each
 query's index, batch ID, trusted chat/message IDs, duration, outcome, returned row
 count and truncation.
-Credential redaction applies to SQL too; other tool arguments stay excluded.
+Credential redaction applies to SQL too. Except for `run_code`, other function
+arguments are logged with size limits and sensitive field redaction.
 
 ## Getting started
 

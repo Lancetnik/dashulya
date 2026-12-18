@@ -9,6 +9,7 @@ requires-python = ">=3.14,<3.15"
 
 dependencies = [
     "ag2[openai,mcp]>=1.4.4,<2",
+    "pydantic-monty>=1.7.0,<2",
     "aiogram>=3.31,<4",
     "dishka>=1.7,<2",
     "dishka-ag2>=1,<2",

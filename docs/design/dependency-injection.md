@@ -67,6 +67,20 @@ creating historical embeddings. Startup prepares pending revisions before
 readiness; finalization cancels the worker and drains active searches before
 closing shared clients and the pool. Provider failures retain queued work.
 
+Only the reply agent exposes `run_code`. `AgentProvider` lazily opens an
+application-scoped `AsyncMonty` pool with up to two workers and closes it with
+the container. AG2 1.4.4's `MontyEnvironment` resets variables on every call,
+so the injected tool uses Monty's session API directly. A `CodeTurn` at
+`AG2Scope.SESSION` serializes calls within one `agent.ask()` and stores the last
+successful session dump in RAM (up to 4 MiB). Each call restores only that
+turn's own dump, never model input. The worker returns to the pool before the
+next model round. Errors, timeouts and rejected results do not publish partial
+state. Even a reused private stream gets a new workspace on the next ask.
+
+Each checkout and execution has a combined five-second deadline, a 32 MiB
+interpreter heap limit, no sleep budget, no mounts and no host callbacks.
+The model receives output as a function result, not a memory source.
+
 `AgentProvider` supplies the same store and an application-scoped `MessageFormatter`
 to `Dialogue` and the memory tools. It also injects `ContextImages`, an alias of
 `TelegramImages`, into `Dialogue` once. `ReplyDelivery` converts each authorized
@@ -155,8 +169,8 @@ ephemeral ID without changing memory authority or the original send-time cutoff.
 The middleware records raw model output before validation,
 its message count when readable, and the number of function tool calls. Input conversation
 bodies and tool results stay excluded; credential redaction also covers
-model output and explicitly logged history SQL. Other tool arguments are now
-logged as bounded JSON with sensitive field names redacted; the formatter also
+model output and explicitly logged history SQL. `run_code` omits arguments
+and result bodies from tool logs. Other tool arguments are logged as bounded JSON with sensitive field names redacted; the formatter also
 redacts configured credentials. Invalid argument JSON is flagged without logging
 the malformed payload. Tool result bodies remain excluded; completion events
 report their character count, identifiable source count and newly seen source count.

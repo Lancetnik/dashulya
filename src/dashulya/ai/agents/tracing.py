@@ -151,6 +151,8 @@ def _history_sql_fields(event: ToolCallEvent) -> dict[str, object]:
 
 
 def _argument_fields(event: ToolCallEvent) -> dict[str, object]:
+    if event.name == "run_code":
+        return {}
     if event.name == "chat_history":
         return _history_sql_fields(event)
     try:
@@ -425,7 +427,25 @@ class ReplyTrace(BaseMiddleware):
                 },
             )
             raise
-        fields.update(self._result_fields(result))
+        if event.name == "run_code":
+            # Arbitrary program output is not memory evidence. Keep code and
+            # worker diagnostics out of both tool logs and error responses.
+            if isinstance(result, ToolErrorEvent):
+                logger.error(
+                    "AI tool call completed",
+                    extra={
+                        **self._tool_outcome(started, fields, "error"),
+                        "error_type": type(result.error).__name__,
+                    },
+                )
+                return ToolErrorEvent(
+                    name=event.name,
+                    parent_id=event.id,
+                    error=result.error,
+                    result=ToolResult("The Python sandbox could not run this request."),
+                )
+        else:
+            fields.update(self._result_fields(result))
         if isinstance(result, ToolErrorEvent):
             extra = {
                 **self._tool_outcome(started, fields, "error"),
