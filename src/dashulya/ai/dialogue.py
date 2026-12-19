@@ -16,6 +16,8 @@ from ag2.events import (
     TextInput,
     ToolResultEvent,
 )
+from ag2.extensions.tealtiger import GovernancePolicy, TealTigerMiddleware
+from ag2.extensions.tealtiger.types import GovernanceDecision
 from ag2.history import close_unanswered_tool_calls, unanswered_tool_calls
 from pydantic import ValidationError
 
@@ -27,6 +29,7 @@ from dashulya.ai.message_format import (
     input_source,
 )
 from dashulya.ai.tools.history import HistoryImageTurn
+from dashulya.ai.tools.image_generation import IMAGE_HANDLE, ImageGenerationTurn
 from dashulya.ai.tools.reactions import ReactionTurn
 from dashulya.domain.memory import (
     ChatHistory,
@@ -48,6 +51,43 @@ from dashulya.domain.messages import (
 from dashulya.observability import exception_fields, reply_log_fields
 
 logger = logging.getLogger(__name__)
+
+TURN_TOOL_BUDGET_USD = 0.05
+TURN_TOOL_COST_USD = 0.002
+TURN_IMAGE_RATE_SECONDS = 3_600
+
+
+def create_turn_governance(request: ReplyRequest) -> TealTigerMiddleware:
+    """Bound tool calls for one turn with fresh AG2 cost governance state."""
+    fields = reply_log_fields(request)
+
+    def log_denial(decision: GovernanceDecision) -> None:
+        if decision.action != "DENY":
+            return
+        logger.warning(
+            "AI turn tool budget denied",
+            extra={
+                **fields,
+                "tool_name": decision.tool_name,
+                "reason_codes": decision.reason_codes,
+                "cumulative_cost_usd": decision.cumulative_cost,
+            },
+        )
+
+    return TealTigerMiddleware(
+        policies=[
+            GovernancePolicy.rate_limit(
+                1,
+                TURN_IMAGE_RATE_SECONDS,
+                tool="generate_image",
+                on_exceeded="deny",
+            ),
+        ],
+        mode="ENFORCE",
+        budget_limit=TURN_TOOL_BUDGET_USD,
+        cost_per_call=TURN_TOOL_COST_USD,
+        on_decision=log_denial,
+    )
 
 
 @dataclass
@@ -505,11 +545,15 @@ class Dialogue:
                     recent.append({"role": "assistant", "text": event.content[:1000]})
             return recent[-10:]
 
-    async def reply(self, request: ReplyRequest) -> ReplyBatch:
+    async def reply(
+        self, request: ReplyRequest, image_turn: ImageGenerationTurn | None = None
+    ) -> ReplyBatch:
         async with self.turn(request.key):
-            return await self._reply(request)
+            return await self._reply(request, image_turn)
 
-    async def _reply(self, request: ReplyRequest) -> ReplyBatch:
+    async def _reply(
+        self, request: ReplyRequest, image_turn: ImageGenerationTurn | None = None
+    ) -> ReplyBatch:
         key = request.key
         message_id = request.message_id
         images = request.images
@@ -588,10 +632,12 @@ class Dialogue:
                     *inputs[1:],
                     stream=stream,
                     variables={"user_id": request.user_id, "chat_id": key[0]},
+                    middleware=[create_turn_governance(request)],
                     dependencies={
                         "reply_request": request,
                         "memory_access": access,
                         "reaction_turn": None if request.is_whisper else reactions,
+                        "image_turn": None if request.is_whisper else image_turn,
                         "history_image_turn": await self._history_image_turn(
                             stream, inputs, request, selected
                         ),
@@ -620,6 +666,13 @@ class Dialogue:
                 request=request,
                 allowed_reply_ids=allowed_reply_ids,
                 reactions_attempted=reactions.attempted,
+                image_handle=(
+                    IMAGE_HANDLE
+                    if not request.is_whisper
+                    and image_turn is not None
+                    and image_turn.image is not None
+                    else None
+                ),
             )
 
     async def _history_image_turn(
@@ -681,24 +734,19 @@ def _validate_replies(
     request: ReplyRequest,
     allowed_reply_ids: set[int],
     reactions_attempted: bool,
+    image_handle: str | None = None,
 ) -> ReplyBatch:
-    messages = (
-        [
-            item
-            for item in result.messages
-            if item.text.strip() or item.sticker is not None
-        ]
-        if result is not None
-        else []
-    )
-    if not messages:
-        if result is not None and reactions_attempted:
-            return ReplyBatch(())
-        return ReplyBatch((
-            Reply("Сейчас не удалось подготовить ответ. Попробуй ещё раз."),
-        ))
     validated: list[Reply] = []
-    for index, item in enumerate(messages):
+    for item in result.messages if result is not None else ():
+        text = item.text.strip()
+        image = (
+            item.image
+            if image_handle is not None and item.image == image_handle
+            else None
+        )
+        if not (text or item.sticker is not None or image is not None):
+            continue
+        index = len(validated)
         if item.reply_to_message_id is None:
             target = None
             target_reason = (
@@ -711,7 +759,7 @@ def _validate_replies(
             target = request.message_id if index > 0 else None
             target_reason = "outside_context"
         validated.append(
-            replace(item, text=item.text.strip(), reply_to_message_id=target)
+            replace(item, text=text, image=image, reply_to_message_id=target)
         )
         if request.key[0] < 0:
             logger.info(
@@ -726,4 +774,10 @@ def _validate_replies(
                     "context_message_ids": sorted(allowed_reply_ids),
                 },
             )
+    if not validated:
+        if result is not None and reactions_attempted:
+            return ReplyBatch(())
+        return ReplyBatch((
+            Reply("Сейчас не удалось подготовить ответ. Попробуй ещё раз."),
+        ))
     return ReplyBatch(tuple(validated))

@@ -34,6 +34,7 @@ from aiogram.types import (
     User,
 )
 
+from dashulya.ai.tools.image_generation import ImageGenerationTurn
 from dashulya.database import Database
 from dashulya.domain.groups import Group
 from dashulya.domain.memory import MessageRecorder
@@ -420,7 +421,9 @@ class TestAIHandler(_AIHandlerFixture):
 
     async def test_private_text_invokes_dialogue_and_replies_as_plain_text(self) -> None:
         await self.message("Hi")
-        self.dialogue.reply.assert_awaited_once_with(
+        self.dialogue.reply.assert_awaited_once()
+        call = self.dialogue.reply.await_args
+        assert call.args == (
             ReplyRequest(
                 (42, None),
                 "Hi",
@@ -428,8 +431,9 @@ class TestAIHandler(_AIHandlerFixture):
                 user_name="Anna",
                 sent_at=datetime.fromtimestamp(1700000000, UTC),
                 message_id=1,
-            )
+            ),
         )
+        assert isinstance(call.kwargs.get("image_turn"), ImageGenerationTurn)
         self.decision_agent.ask.assert_not_awaited()
         reply = self.replies()[-1]
         assert reply.text == "Hello <Anna> 💋"

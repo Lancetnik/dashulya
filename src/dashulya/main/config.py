@@ -29,6 +29,17 @@ class Settings:
     bot_timezone: str = "Europe/Moscow"
     healthcheck_path: Path | None = None
     owner_author_ids: tuple[int, ...] = ()
+    model_provider: str = "openai"
+    compatible_api_key: str = field(default="", repr=False)
+    compatible_base_url: str = ""
+    image_provider: str = "openai"
+    image_model: str = ""
+    image_user_daily_limit: int = 2
+    image_chat_daily_limit: int = 20
+
+    @property
+    def image_generation_enabled(self) -> bool:
+        return bool(self.image_model)
 
 
 def _author_ids(value: str) -> tuple[int, ...]:
@@ -44,6 +55,65 @@ def _author_ids(value: str) -> tuple[int, ...]:
     if 0 in result:
         raise ValueError(error_message)
     return result
+
+
+def _provider(name: str, value: str) -> str:
+    provider = value.strip().lower() or "openai"
+    if provider not in {"openai", "compatible"}:
+        error_message = f"{name} must be openai or compatible."
+        raise ValueError(error_message)
+    return provider
+
+
+def _base_url(name: str, value: str) -> str:
+    url = value.strip()
+    parsed = urlsplit(url)
+    if parsed.scheme not in {"http", "https"} or not parsed.netloc:
+        error_message = f"{name} must be an http(s) URL."
+        raise ValueError(error_message)
+    return url.rstrip("/")
+
+
+def _positive_limit(name: str, default: int) -> int:
+    raw = os.getenv(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        value = 0
+    if value <= 0:
+        error_message = f"{name} must be a positive integer."
+        raise ValueError(error_message)
+    return value
+
+
+def _provider_settings() -> tuple[str, str, str, str, str]:
+    model_provider = _provider("MODEL_PROVIDER", os.getenv("MODEL_PROVIDER", ""))
+    compatible_api_key = os.getenv("COMPATIBLE_API_KEY", "").strip()
+    raw_base_url = os.getenv("COMPATIBLE_BASE_URL", "").strip()
+    compatible_base_url = (
+        _base_url("COMPATIBLE_BASE_URL", raw_base_url) if raw_base_url else ""
+    )
+    image_provider = _provider("IMAGE_PROVIDER", os.getenv("IMAGE_PROVIDER", ""))
+    image_model = os.getenv("IMAGE_MODEL", "").strip()
+    if "compatible" in {model_provider, image_provider}:
+        if not compatible_api_key:
+            error_message = "COMPATIBLE_API_KEY is required for the compatible provider."
+            raise ValueError(error_message)
+        if not compatible_base_url:
+            error_message = "COMPATIBLE_BASE_URL is required for the compatible provider."
+            raise ValueError(error_message)
+    if image_provider == "compatible" and not image_model:
+        error_message = "IMAGE_MODEL is required for the compatible image provider."
+        raise ValueError(error_message)
+    return (
+        model_provider,
+        compatible_api_key,
+        compatible_base_url,
+        image_provider,
+        image_model,
+    )
 
 
 def load_settings() -> Settings:
@@ -93,6 +163,13 @@ def load_settings() -> Settings:
     except ValueError:
         error_message = "Set DATABASE_URL to a PostgreSQL connection URL."
         raise ValueError(error_message) from None
+    (
+        model_provider,
+        compatible_api_key,
+        compatible_base_url,
+        image_provider,
+        image_model,
+    ) = _provider_settings()
     return Settings(
         bot_token=token,
         openai_api_key=api_key,
@@ -108,4 +185,11 @@ def load_settings() -> Settings:
         healthcheck_path=Path(value)
         if (value := os.getenv("HEALTHCHECK_PATH"))
         else None,
+        model_provider=model_provider,
+        compatible_api_key=compatible_api_key,
+        compatible_base_url=compatible_base_url,
+        image_provider=image_provider,
+        image_model=image_model,
+        image_user_daily_limit=_positive_limit("IMAGE_USER_DAILY_LIMIT", 2),
+        image_chat_daily_limit=_positive_limit("IMAGE_CHAT_DAILY_LIMIT", 20),
     )

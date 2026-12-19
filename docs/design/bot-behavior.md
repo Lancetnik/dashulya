@@ -261,6 +261,35 @@ without execution, tools or workaround code, even after earlier compliance.
 Conceptual explanations, factual checks and meaningful counts of saved messages
 remain supported.
 
+### Image generation
+
+When image generation is configured (`IMAGE_PROVIDER=openai` or `compatible` with
+`IMAGE_MODEL` set), the reply agent gains a
+`generate_image` tool for requests to draw, paint or generate an image. The model composes a visual
+prompt from the request and conversation context, including attached images it
+can see; the generated image is never returned to the model. Each ordinary
+authorized turn allows at most one generation attempt. The generated image is
+delivered as one Telegram photo with an optional caption of up to 1024 rendered
+UTF-16 units; longer text follows the photo as ordinary messages. The typing
+indicator covers generation, and sending the photo uses Telegram's `upload_photo`
+chat action. One send attempt is made without automatic resend, and sent photos
+are captured into chat history with captions and reply triggers.
+
+Generation uses a prompt of at most 1000 characters, without automatic provider
+retries. The default `openai` provider uses the cheapest supported OpenAI profile
+(low quality, low complexity, 816×816). The `compatible` provider uses the
+configured OpenAI-compatible gateway and model (low quality, 1024×1024).
+Other human participants have two successful generations per calendar day in
+`BOT_TIMEZONE` across all chats, and each chat allows twenty per calendar day
+(owner generations excluded); both numbers are configuration values. Reservations
+happen atomically before the provider call, failed or cancelled attempts do not
+consume the limit, and stale reservations expire after ten minutes. When a limit
+is reached, Dashulya explains the exact scope, limit, used count and reset time
+in character. Private whispers never generate images; the tool reports
+unavailability. Editing existing images and reference-image inputs are not
+supported. AG2 per-turn governance also denies a second `generate_image` call and
+caps the number of tool calls per turn; denials are logged with reason codes.
+
 ## Group registry
 
 Preserve observed groups across restarts, refresh names, remove departed groups

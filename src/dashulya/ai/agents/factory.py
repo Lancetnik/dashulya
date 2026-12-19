@@ -1,4 +1,5 @@
 from collections.abc import Iterable
+from typing import Any
 from zoneinfo import ZoneInfo
 
 from ag2 import Agent, ResponseSchema
@@ -12,6 +13,7 @@ from dashulya.ai.prompts import (
     CHARACTER_PROMPT,
     GROUP_ADDRESSING_PROMPT,
     GROUP_THREAD_CONTINUATION_PROMPT,
+    IMAGE_GENERATION_PROMPT,
     INPUT_FORMAT_PROMPT,
     INPUT_TRUST_PROMPT,
     MEMORY_TOOLS_PROMPT,
@@ -23,6 +25,26 @@ from dashulya.ai.prompts import (
     YOUTUBE_TRANSCRIPT_PROMPT,
 )
 from dashulya.domain.messages import ContinuationAction, ReplyBatch
+
+
+def strict_response_schema[T](schema: ResponseSchema[T]) -> ResponseSchema[T]:
+    """Drop keywords next to ``$ref`` that strict OpenAI-compatible validators reject."""
+
+    def clean(node: Any) -> None:
+        if isinstance(node, dict):
+            if "$ref" in node:
+                for key in list(node):
+                    if key != "$ref":
+                        del node[key]
+            for value in node.values():
+                clean(value)
+        elif isinstance(node, list):
+            for item in node:
+                clean(item)
+
+    if schema.json_schema is not None:
+        clean(schema.json_schema)
+    return schema
 
 
 def create_decision_agent(
@@ -39,9 +61,11 @@ def create_decision_agent(
             TIMEZONE_PROMPT.format(timezone=ZoneInfo(timezone).key),
             MESSAGE_FORMAT_PROMPT,
         ],
-        response_schema=ResponseSchema(
-            bool,
-            description="Is Dashulya an addressee of the current message?",
+        response_schema=strict_response_schema(
+            ResponseSchema(
+                bool,
+                description="Is Dashulya an addressee of the current message?",
+            )
         ),
         config=config,
         middleware=middleware,
@@ -62,9 +86,11 @@ def create_continuation_agent(
             TIMEZONE_PROMPT.format(timezone=ZoneInfo(timezone).key),
             MESSAGE_FORMAT_PROMPT,
         ],
-        response_schema=ResponseSchema(
-            ContinuationAction,
-            description="Choose silence, a necessary text answer, or one allowed reaction for the current continuation.",
+        response_schema=strict_response_schema(
+            ResponseSchema(
+                ContinuationAction,
+                description="Choose silence, a necessary text answer, or one allowed reaction for the current continuation.",
+            )
         ),
         config=config,
         middleware=middleware,
@@ -90,13 +116,16 @@ def create_reply_agent(
             MEMORY_TOOLS_PROMPT,
             WEB_SEARCH_PROMPT,
             YOUTUBE_TRANSCRIPT_PROMPT,
+            IMAGE_GENERATION_PROMPT,
             RESPONSE_RULES_PROMPT,
         ],
         tools=tools,
         config=config,
-        response_schema=ResponseSchema(
-            ReplyBatch,
-            description="Up to three ordered Telegram messages: text or a Dashulya sticker. For messages to the same person, set reply_to_message_id only on the first. Null targets the incoming request on the first output and sends without a reply on later outputs.",
+        response_schema=strict_response_schema(
+            ResponseSchema(
+                ReplyBatch,
+                description="Up to three ordered Telegram messages: text, a Dashulya sticker, or a generated image referenced by an image handle. For messages to the same person, set reply_to_message_id only on the first. Null targets the incoming request on the first output and sends without a reply on later outputs.",
+            )
         ),
         middleware=[Middleware(ReplyTrace), *middleware],
         observers=[log_builtin_tool],

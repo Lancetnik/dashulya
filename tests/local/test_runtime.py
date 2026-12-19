@@ -70,6 +70,7 @@ class TestEntrypoint:
                 secrets=(
                     self.settings.bot_token,
                     TEST_API_KEY,
+                    self.settings.compatible_api_key,
                     self.settings.keenable_api_key,
                     self.settings.database_url,
                     "synthetic-password",

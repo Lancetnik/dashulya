@@ -18,13 +18,20 @@ from dashulya.ai.agents.factory import (
 )
 from dashulya.ai.agents.models import AgentModels, create_models
 from dashulya.ai.dialogue import Dialogue
+from dashulya.ai.image_generation import (
+    COMPATIBLE_IMAGE_REQUEST_PARAMETERS,
+    IMAGE_GENERATION_TIMEOUT_SECONDS,
+    OpenAIImageGenerator,
+)
 from dashulya.ai.message_format import MessageFormatter
 from dashulya.ai.tools.history import chat_history, retry_image
+from dashulya.ai.tools.image_generation import generate_image
 from dashulya.ai.tools.memory import search_memory
 from dashulya.ai.tools.reactions import set_reaction
 from dashulya.ai.tools.sources import SourceReadTurn, read_sources
 from dashulya.ai.tools.web import create_web_tools
 from dashulya.ai.tools.youtube import YouTubeTranscripts, youtube_transcript
+from dashulya.domain.images import ImageGenerator
 from dashulya.domain.memory import (
     ChatHistory,
     ChatMemoryService,
@@ -72,6 +79,13 @@ class AgentProvider(Provider):
 
     @provide
     def models(self, settings: Settings) -> AgentModels:
+        if settings.model_provider == "compatible":
+            return create_models(
+                api_key=settings.compatible_api_key,
+                reply_model=settings.openai_model,
+                decision_model=settings.openai_decision_model,
+                base_url=settings.compatible_base_url,
+            )
         return create_models(
             api_key=settings.openai_api_key,
             reply_model=settings.openai_model,
@@ -106,6 +120,7 @@ class AgentProvider(Provider):
                 retry_image,
                 set_reaction,
                 youtube_transcript,
+                *([generate_image] if settings.image_generation_enabled else []),
                 CodeExecutionTool(),
                 *create_web_tools(settings.keenable_api_key),
             ],
@@ -117,6 +132,29 @@ class AgentProvider(Provider):
         client = httpx.AsyncClient(timeout=15)
         try:
             yield YouTubeTranscripts(client)
+        finally:
+            await client.aclose()
+
+    @provide
+    async def image_generator(self, settings: Settings) -> AsyncIterator[ImageGenerator]:
+        client = httpx.AsyncClient(
+            timeout=IMAGE_GENERATION_TIMEOUT_SECONDS,
+        )
+        try:
+            if settings.image_provider == "compatible":
+                yield OpenAIImageGenerator(
+                    client,
+                    api_key=settings.compatible_api_key,
+                    model=settings.image_model,
+                    url=f"{settings.compatible_base_url}/images/generations",
+                    parameters=COMPATIBLE_IMAGE_REQUEST_PARAMETERS,
+                )
+            else:
+                yield OpenAIImageGenerator(
+                    client,
+                    api_key=settings.openai_api_key,
+                    model=settings.image_model,
+                )
         finally:
             await client.aclose()
 

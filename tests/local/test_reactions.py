@@ -31,7 +31,7 @@ from dirty_equals import IsStr
 
 from dashulya.ai.dialogue import Dialogue
 from dashulya.ai.tools.reactions import ReactionTurn
-from dashulya.bot.chat_actions import typing
+from dashulya.bot.chat_actions import typing, upload_photo
 from dashulya.bot.reactions import TelegramReactions
 from dashulya.bot.replies import ReplyDelivery
 from dashulya.bot.stickers import TelegramStickers
@@ -247,6 +247,29 @@ class TestReaction:
             await asyncio.wait_for(self.deliver(reply_json("Ready")), timeout=1)
         assert cancelled.is_set()
         assert len(self.messages()) == 1
+
+    async def test_upload_photo_action_is_sent_and_joined_on_exit(self) -> None:
+        started, cancelled = asyncio.Event(), asyncio.Event()
+
+        async def request(bot: Bot, method: Any, **kwargs: Any) -> bool:
+            if isinstance(method, SendChatAction):
+                assert method.action == "upload_photo"
+                started.set()
+                try:
+                    await asyncio.Future[None]()
+                finally:
+                    cancelled.set()
+            return True
+
+        self.requests.side_effect = request
+        message = Message.model_validate({
+            "message_id": 10,
+            "date": SENT_AT,
+            "chat": {"id": 42, "type": "private"},
+        })
+        async with upload_photo(self.bot, message):
+            await asyncio.wait_for(started.wait(), timeout=1)
+        assert cancelled.is_set()
 
     async def test_reply_cancellation_also_joins_the_typing_task(self) -> None:
         started, cancelled = asyncio.Event(), asyncio.Event()

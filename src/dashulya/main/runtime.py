@@ -52,6 +52,7 @@ def main() -> None:
         secrets=(
             settings.bot_token,
             settings.openai_api_key,
+            settings.compatible_api_key,
             settings.keenable_api_key,
             settings.database_url,
             urlsplit(settings.database_url).password or "",
