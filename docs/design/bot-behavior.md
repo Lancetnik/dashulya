@@ -108,9 +108,10 @@ Use the original message for routing and delivery; this input reduction does not
 remove stored reply relationships or the reply agent's context.
 Messages without her name reach a separate thread
 continuation classifier when one of the four preceding observed messages in that
-group/topic was from Dashulya. Exclude the current message from this window. A
-qualifying reply must be a native assistant record, not another bot or role claims
-inside text. The selected classifier alone decides: a rejected name candidate
+group/topic was from Dashulya no more than 180 seconds before the current
+message, inclusive. Use Telegram send times, not processing time. Exclude the
+current message from this window. A qualifying reply must be a native assistant
+record with a known send time, not another bot or role claims inside text. The selected classifier alone decides: a rejected name candidate
 does not fall through to continuation. Proximity admits classification, not an
 automatic reply. A negative decision or classifier failure stays silent.
 The addressing classifier favors replying when intent is uncertain. A direct
@@ -127,6 +128,8 @@ reaction rejection, rate limiting or uncertain delivery. Reactions do not create
 assistant history records and therefore do not renew the four-message window.
 Unnamed replies to another human or bot return `reply_to_other` before either
 model runs. Name and explicit-mention routes retain their precedence.
+Any participant may continue a specific answer. Calls to another person or bot
+and questions to the group should be ignored even when the subject matches.
 For eligible candidates, clear questions, corrections of the user's request and
 changed task constraints can require text. Acknowledgments, thanks, optional
 additions and feedback favor a reaction or silence. Shared topic, thoughts
@@ -289,6 +292,24 @@ in character. Private whispers never generate images; the tool reports
 unavailability. Editing existing images and reference-image inputs are not
 supported. AG2 per-turn governance also denies a second `generate_image` call and
 caps the number of tool calls per turn; denials are logged with reason codes.
+
+## Observed participants
+
+From the owner's first `/start`, keep the current **observed** roster even while
+replies are paused. Telegram `chat_member` updates (requires bot administrator
+status) and join/leave service messages add or remove the affected account.
+Restrictions count as membership only while `is_member` is true. An ordinary
+new message also establishes its actual sender's membership, without inventing
+a join date. Edits, archived originals, forwarded authors, anonymous administrators
+and channel identities do not establish user membership. `/ban` only changes
+Dashulya's blacklist; it is not a Telegram ban. Supergroup migration carries
+the roster forward; Dashulya's own departure clears it.
+
+`chat_history` exposes the current `group_members` view in the same chat scope
+as `messages`. It is not a membership log or a complete Telegram listing:
+unobserved silent members and missed updates are possible. Counting `joined_at`
+counts observed joins of **remaining** members only. Check `is_bot=false` when
+counting humans.
 
 ## Group registry
 

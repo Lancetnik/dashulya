@@ -1,14 +1,15 @@
 from collections.abc import AsyncIterator, Callable
+from contextlib import AsyncExitStack
 from typing import Annotated
 
 import httpx2 as httpx
 from ag2 import Agent, Context, Inject
 from ag2.middleware import Middleware
-from ag2.tools import CodeExecutionTool
 from aiogram import Bot
 from dishka import AsyncContainer, Provider, provide
 from dishka_ag2 import AG2Scope, DishkaAsyncMiddleware
 from fast_depends import inject
+from pydantic_monty import AsyncMonty
 
 from dashulya.ai.addressing import GroupAddressing
 from dashulya.ai.agents.factory import (
@@ -24,6 +25,7 @@ from dashulya.ai.image_generation import (
     OpenAIImageGenerator,
 )
 from dashulya.ai.message_format import MessageFormatter
+from dashulya.ai.tools.code import CodeTurn, run_code
 from dashulya.ai.tools.history import chat_history, retry_image
 from dashulya.ai.tools.image_generation import generate_image
 from dashulya.ai.tools.memory import search_memory
@@ -103,6 +105,18 @@ class AgentProvider(Provider):
         )
 
     @provide
+    async def monty_pool(self) -> AsyncIterator[AsyncMonty]:
+        stack = AsyncExitStack()
+        try:
+            yield await stack.enter_async_context(AsyncMonty(max_processes=2))
+        finally:
+            await stack.aclose()
+
+    @provide(scope=AG2Scope.SESSION)
+    def code_turn(self, pool: AsyncMonty) -> CodeTurn:
+        return CodeTurn(pool)
+
+    @provide
     def reply_agent(
         self,
         models: AgentModels,
@@ -120,8 +134,8 @@ class AgentProvider(Provider):
                 retry_image,
                 set_reaction,
                 youtube_transcript,
+                run_code,
                 *([generate_image] if settings.image_generation_enabled else []),
-                CodeExecutionTool(),
                 *create_web_tools(settings.keenable_api_key),
             ],
             middleware=[Middleware(DishkaAsyncMiddleware, container=container)],

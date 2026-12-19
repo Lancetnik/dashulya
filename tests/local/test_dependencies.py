@@ -75,7 +75,7 @@ class TestDependency:
             "retry_image",
             "set_reaction",
             "youtube_transcript",
-            "code_execution",
+            "run_code",
         ]
         assert await (await reply.ask("Hello")).content() == ReplyBatch((Reply("Hello"),))
         assert await (await decision.ask("Addressed?")).content()

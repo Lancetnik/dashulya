@@ -196,6 +196,7 @@ def _format_messages(
         result.append({
             "role": "assistant" if assistant else "user",
             "text": "\n".join(lines) + "\n" + text,
+            **({"sent_at": local.isoformat()} if assistant and local else {}),
         })
         previous_day = local.date() if local else None
     return result

@@ -447,10 +447,9 @@ class TestReaction:
 
     async def test_model_cannot_override_chat_identity_in_tool_arguments(self) -> None:
         dialogue, _, _ = await self.dialogue(react(765432, chat_id=-456), reply_json(""))
-        await self.reply(dialogue)
-        assert [(method.chat_id, method.message_id) for method in self.reactions()] == [
-            (-123, 765432)
-        ]
+        with pytest.raises(ValueError, match="reserved parameter names: chat_id"):
+            await self.reply(dialogue)
+        assert not self.reactions()
 
     async def test_missing_or_invalid_context_variable_never_calls_telegram(
         self, subtests: pytest.Subtests
@@ -757,13 +756,13 @@ class TestReaction:
         assert len(self.reactions()) == 1
         assert self.messages() == []
 
-    async def test_turn_state_does_not_leak_to_a_later_empty_response(self) -> None:
-        dialogue, _, agent = await self.dialogue(react(1), reply_json(""))
-        assert await self.reply(dialogue, 42) == ReplyBatch(())
-        with patch.object(agent, "ask", AsyncMock()) as ask:
-            ask.return_value.content.return_value = ReplyBatch(())
-            result = await self.reply(dialogue, 42)
-        assert "Сейчас не удалось подготовить ответ" in result.messages[0].text
+    @pytest.mark.parametrize("chat_id", [-123, 42])
+    async def test_empty_batch_delivers_nothing_without_a_reaction(
+        self, chat_id: int
+    ) -> None:
+        await self.deliver('{"messages":[]}', chat_id=chat_id)
+        assert self.messages() == []
+        assert self.reactions() == []
 
     async def test_invalid_ids_and_empty_emoji_are_rejected_without_a_request(
         self,

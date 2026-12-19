@@ -624,7 +624,6 @@ class Dialogue:
                     before=request.sent_at,
                     before_id=None if request.is_whisper else message_id,
                 )
-                reactions = ReactionTurn()
                 text_input = inputs[0]
                 assert isinstance(text_input, TextInput)
                 reply = await self._agent.ask(
@@ -636,7 +635,7 @@ class Dialogue:
                     dependencies={
                         "reply_request": request,
                         "memory_access": access,
-                        "reaction_turn": None if request.is_whisper else reactions,
+                        "reaction_turn": None if request.is_whisper else ReactionTurn(),
                         "image_turn": None if request.is_whisper else image_turn,
                         "history_image_turn": await self._history_image_turn(
                             stream, inputs, request, selected
@@ -665,7 +664,6 @@ class Dialogue:
                 result,
                 request=request,
                 allowed_reply_ids=allowed_reply_ids,
-                reactions_attempted=reactions.attempted,
                 image_handle=(
                     IMAGE_HANDLE
                     if not request.is_whisper
@@ -733,18 +731,21 @@ def _validate_replies(
     *,
     request: ReplyRequest,
     allowed_reply_ids: set[int],
-    reactions_attempted: bool,
     image_handle: str | None = None,
 ) -> ReplyBatch:
+    if result is None:
+        return ReplyBatch((
+            Reply("Сейчас не удалось подготовить ответ. Попробуй ещё раз."),
+        ))
     validated: list[Reply] = []
-    for item in result.messages if result is not None else ():
+    for item in result.messages:
         text = item.text.strip()
         image = (
             item.image
             if image_handle is not None and item.image == image_handle
             else None
         )
-        if not (text or item.sticker is not None or image is not None):
+        if not text and item.sticker is None and image is None:
             continue
         index = len(validated)
         if item.reply_to_message_id is None:
@@ -774,10 +775,4 @@ def _validate_replies(
                     "context_message_ids": sorted(allowed_reply_ids),
                 },
             )
-    if not validated:
-        if result is not None and reactions_attempted:
-            return ReplyBatch(())
-        return ReplyBatch((
-            Reply("Сейчас не удалось подготовить ответ. Попробуй ещё раз."),
-        ))
     return ReplyBatch(tuple(validated))

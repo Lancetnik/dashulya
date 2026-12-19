@@ -6,7 +6,7 @@ from aiogram.types import BotCommand, BotCommandScopeAllGroupChats, Message
 from dishka.integrations.aiogram import FromDishka, inject
 
 from dashulya.ai.dialogue import Dialogue
-from dashulya.bot.middlewares.group_tracking import GROUP_TYPES
+from dashulya.bot.middlewares.group_tracking import GROUP_TYPES, observation
 from dashulya.domain.groups import GroupRegistry
 
 
@@ -50,6 +50,10 @@ async def start(
 ) -> None:
     if message.chat.type in GROUP_TYPES:
         await groups.activate(message.chat.id)
+        if message.from_user and not message.sender_chat:
+            await groups.observe_member(
+                message.chat.id, observation(message.from_user, message.date)
+            )
         await dialogue.resume(message.chat.id)
         await message.answer(
             "Теперь я отвечаю в этой группе 💋\n"

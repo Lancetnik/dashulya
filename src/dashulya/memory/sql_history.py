@@ -229,7 +229,9 @@ def _allowed_relation(node: dict[str, Any], ctes: set[str]) -> bool:
     relation = node["relname"]
     if node.get("catalogname") or schema not in {None, "pg_temp"}:
         return False
-    return relation == "messages" or (schema is None and relation in ctes)
+    return relation in {"messages", "group_members"} or (
+        schema is None and relation in ctes
+    )
 
 
 def _names(value: list[dict[str, Any]]) -> list[str]:
@@ -262,7 +264,7 @@ def validate_query(query: str) -> str:
             msg = "SELECT INTO and row locks are not allowed."
             raise MemoryInputError(msg)
         if kind == "RangeVar" and not _allowed_relation(node, ctes):
-            msg = "Read only messages and query-local CTEs; other relations are unavailable."
+            msg = "Read only messages, group_members and query-local CTEs; other relations are unavailable."
             raise MemoryInputError(msg)
         if kind in {"FuncCall", "TypeName"}:
             names = _names(node["funcname" if kind == "FuncCall" else "names"])
@@ -472,6 +474,8 @@ class SqlHistory:
             "SELECT r.rolsuper OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication OR r.rolbypassrls "
             "OR EXISTS (SELECT 1 FROM pg_auth_members WHERE member=r.oid) "
             "OR has_table_privilege(r.oid,'messages','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') "
+            "OR has_table_privilege(r.oid,'users','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') "
+            "OR has_table_privilege(r.oid,'group_members','SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER') "
             "OR has_function_privilege(r.oid,'pg_catalog.set_config(text,text,boolean)','EXECUTE') AS unsafe "
             "FROM pg_roles r WHERE r.rolname=%s",
             (HISTORY_ROLE,),
@@ -494,9 +498,20 @@ class SqlHistory:
             ).format(self._condition())
         )
         await connection.execute(
-            sql.SQL("GRANT SELECT ON pg_temp.messages TO {}").format(
-                sql.Identifier(HISTORY_ROLE)
+            sql.SQL(
+                "CREATE TEMP VIEW group_members WITH (security_barrier=true) AS "
+                "SELECT m.chat_id,m.user_id,u.display_name,u.username,u.is_bot,m.joined_at "
+                "FROM group_members m JOIN users u USING(user_id) WHERE {}"
+            ).format(
+                sql.SQL("TRUE")
+                if self._access.is_private
+                else sql.SQL("m.chat_id={}").format(sql.Literal(self._access.chat_id))
             )
+        )
+        await connection.execute(
+            sql.SQL(
+                "GRANT SELECT ON pg_temp.messages,pg_temp.group_members TO {}"
+            ).format(sql.Identifier(HISTORY_ROLE))
         )
         await connection.execute(
             sql.SQL("SET LOCAL ROLE {}").format(sql.Identifier(HISTORY_ROLE))
@@ -570,7 +585,7 @@ def _failure_reason(error: Exception) -> str:
         "42601": "Invalid PostgreSQL query syntax.",
         "42703": "Unknown column; use the messages schema in the tool description.",
         "42803": "GROUP BY must include every selected nonaggregate column or expression; IDs do not imply other columns. Alternatively aggregate replies in a CTE, then join messages.",
-        "42P01": "Unknown relation; read messages and query-local CTEs only.",
+        "42P01": "Unknown relation; read messages, group_members and query-local CTEs only.",
         "42501": "The history role cannot access that relation or function.",
         "42883": "Unknown function or incompatible argument types.",
         "22007": "Invalid SQL timestamp; include an explicit timezone offset.",

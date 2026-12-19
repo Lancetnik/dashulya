@@ -1,13 +1,23 @@
 from collections.abc import Awaitable, Callable
-from typing import Any
+from datetime import datetime
+from typing import Any, Literal
 
 from aiogram import BaseMiddleware
 from aiogram.enums import ChatType
-from aiogram.types import Message, TelegramObject
+from aiogram.types import Message, TelegramObject, User
 
-from dashulya.domain.groups import Group, GroupRegistry
+from dashulya.bot.messages import is_whisper
+from dashulya.domain.groups import Group, GroupRegistry, MemberObservation
 
 GROUP_TYPES = {ChatType.GROUP, ChatType.SUPERGROUP}
+
+
+def observation(
+    user: User, date: datetime, state: Literal["present", "joined", "absent"] = "present"
+) -> MemberObservation:
+    return MemberObservation(
+        user.id, user.full_name, user.username, user.is_bot, date, state
+    )
 
 
 class TrackGroupsMiddleware(BaseMiddleware):
@@ -39,4 +49,26 @@ class TrackGroupsMiddleware(BaseMiddleware):
                     migrated_to=event.migrate_to_chat_id,
                     migrated_from=event.migrate_from_chat_id,
                 )
+                if (
+                    event.migrate_to_chat_id is None
+                    and event.migrate_from_chat_id is None
+                ):
+                    if event.left_chat_member:
+                        await self._groups.observe_member(
+                            group.chat_id,
+                            observation(event.left_chat_member, event.date, "absent"),
+                        )
+                    elif event.new_chat_members:
+                        for user in event.new_chat_members:
+                            await self._groups.observe_member(
+                                group.chat_id, observation(user, event.date, "joined")
+                            )
+                    elif (
+                        event.from_user
+                        and not event.sender_chat
+                        and not is_whisper(event)
+                    ):
+                        await self._groups.observe_member(
+                            group.chat_id, observation(event.from_user, event.date)
+                        )
         return await handler(event, data)

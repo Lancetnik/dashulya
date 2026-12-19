@@ -214,7 +214,7 @@ class TestDialogueRecall:
                         if item.get("type") == "function_call_output"
                     }
                     assert "interrupted" in results, "Unanswered tool reaches provider"
-                    assert "not completed" in results["interrupted"]
+                    assert "cancelled" in results["interrupted"]
                     if partial_batch:
                         assert json.loads(input_payload(results["completed"])) == {
                             "query_count": 1,

@@ -219,15 +219,16 @@ async def load_source_image(
         }
     else:
         loaded = await image_turn.load(source)
-        item["image"] = {
+        metadata: dict[str, object] = {
             "source_id": source.source_id,
             "status": "already_supplied",
         }
+        item["image"] = metadata
         for image in loaded:
             if isinstance(image, ImageOmission):
-                item["image"]["status"] = image.reason
+                metadata["status"] = image.reason
             else:
-                item["image"].update(
+                metadata.update(
                     status="loaded",
                     untrusted=True,
                     preview_kind=image.preview_kind,
@@ -247,7 +248,7 @@ async def chat_history(
         Field(
             min_length=1,
             max_length=5,
-            description="Independent PostgreSQL SELECT or WITH ... SELECT queries over messages. Use a one-element list for one query.",
+            description="Independent PostgreSQL SELECT or WITH ... SELECT queries over messages or group_members. Use a one-element list for one query.",
         ),
     ],
     *,
@@ -283,6 +284,13 @@ async def chat_history(
         archive_key TEXT NULL               -- Import reference.
     )
     ```
+    group_members(chat_id, user_id, display_name, username, is_bot, joined_at) is the
+    current observed roster, not historical membership. It may miss silent users
+    or departures Telegram did not deliver. joined_at is NULL for message-only
+    observations. Count known current humans with SELECT count(*) FROM group_members
+    WHERE is_bot=false. Join messages on chat_id AND author_id=user_id. Both views
+    have the same chat scope; only messages has a historical request cutoff.
+
     In groups, messages already contains only the current group; omit chat-selection
     WHERE predicates. In owner-private conversations, narrow to the requested group
     with chat_id = -100123 or chat_username = 'example_chat'. Use chat only with an

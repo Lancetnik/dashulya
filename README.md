@@ -69,8 +69,11 @@ This does not analyze the video images or transcribe audio.
   unlimited; other participants get two images per day across all chats and each
   chat allows twenty per day (owner excluded), reset at local midnight. Image
   editing, reference images and whisper generation are not supported.
-- **Run Python calculations.** Use OpenAI's hosted Code Interpreter through
-  AG2's [built-in `CodeExecutionTool`](https://docs.ag2.ai/docs/user-guide/tools/builtin_tools/#code-execution).
+- **Check calculations.** The reply agent runs a subset of Python locally with
+  [Monty](https://github.com/pydantic/monty), without host files, network access
+  or third-party packages. Successful `run_code` calls share variables, imports
+  and functions while generating one reply. The next request starts empty, even
+  in the same private conversation. Code and results still go to the model.
 - **Keep track of groups.** List groups the bot has observed, preserving the
   registry across restarts.
 
@@ -203,7 +206,10 @@ Groups use two separate AG2 classifiers with
   current message and its sender/time metadata, without history or a reply parent.
 - Messages without her name reach the thread continuation classifier when
   Dashulya answered among the four preceding observed messages in the same
-  group/topic. It chooses silence, a text response, or one of 👍 🤝 ❤ 😁 🎉 🙏.
+  group/topic and that answer is at most three minutes old by Telegram send time.
+  Any participant can continue her answer. Questions to the whole group or calls
+  to someone else should stay silent, even on the same topic.
+  It chooses silence, a text response, or one of 👍 🤝 ❤ 😁 🎉 🙏.
   Clear questions and task clarifications can require text; acknowledgments,
   thanks and brief feedback usually need only a reaction or silence.
   Unnamed replies to another human or bot are excluded before classification.
@@ -273,6 +279,11 @@ group context; null or an ID outside that selection defaults to the triggering
 message. Each message is rendered and sent separately; long text still splits
 into Telegram-sized chunks sharing that message's target. Only the reply text
 is sent to Telegram.
+In groups, direct questions, new tasks and material corrections call for text.
+Praise, laughter and feedback often need just a reaction, even in a direct reply.
+The agent should stay silent when asked to stop or told it was not addressed
+without a follow-up question. See the [reply action benchmark](evals/suites/reactions/README.md).
+
 The reply agent uses `set_reaction(message_id, emoji)` for all reactions.
 Instructions require it to react only on its own initiative, independently
 choosing whether to react, the target and the emoji. It is encouraged to react
@@ -289,8 +300,10 @@ including messages outside the selected reply context, and can react to several
 messages or combine reactions with a text reply. The tool description lists the
 standard Telegram reaction emoji; chat settings may restrict them further.
 The chat ID comes exclusively from the application's AG2 Context Variable;
-the model cannot choose another chat. A successful tool-only turn may finish
-without another message. Telegram enforces available emoji and chat permissions.
+the model cannot choose another chat. A valid empty reply (`{"messages":[]}`)
+sends no message, whether or not the agent used a reaction. A missing model
+result or a generation error still produces an error notice.
+Telegram enforces available emoji and chat permissions.
 Tool results report `sent`, `rejected`, `rate_limited` or `unknown`. A rate limit
 returns a safe explanation and Telegram's `retry_after` delay in seconds; the
 agent must wait at least that long before trying again and must not switch emoji
@@ -388,7 +401,9 @@ Missing cache usage yields null, not a reported cache miss; the percentage is
 also null when the input total is missing or zero. A hit can cover only part of
 the input. Tool rounds produce separate model-call records with the same
 chat/message correlation; their percentages are not added together.
-An AG2 observer logs provider-hosted tools, including Code Interpreter, as
+`run_code` is a function tool: its duration is measured locally and its code
+and output are excluded from tool logs.
+An AG2 observer logs provider-hosted tools as
 `AI builtin tool call observed` and `AI builtin tool result observed`, with
 `tool_name`, `tool_call_id`, chat/message IDs and `tool_status` when supplied.
 These events arrive with the provider response and do not measure execution
@@ -412,7 +427,8 @@ excluded. History SQL is logged explicitly: `chat_history` tool events include
 the `sql` list and call ID; `History SQL query started/completed` events add each
 query's index, batch ID, trusted chat/message IDs, duration, outcome, returned row
 count and truncation.
-Credential redaction applies to SQL too; other tool arguments stay excluded.
+Credential redaction applies to SQL too. Except for `run_code`, other function
+arguments are logged with size limits and sensitive field redaction.
 
 ## Getting started
 

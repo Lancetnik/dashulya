@@ -1,5 +1,10 @@
 from dashulya.database import Database
-from dashulya.domain.groups import Group, ReplyAudience, WhisperAudience
+from dashulya.domain.groups import (
+    Group,
+    MemberObservation,
+    ReplyAudience,
+    WhisperAudience,
+)
 
 
 class GroupStore:
@@ -58,7 +63,54 @@ class GroupStore:
                     (group.chat_id, previous_chat_id),
                 )
                 await connection.execute(
+                    "INSERT INTO group_members (chat_id,user_id,joined_at) "
+                    "SELECT %s,user_id,joined_at FROM group_members WHERE chat_id=%s "
+                    "ON CONFLICT (chat_id,user_id) DO UPDATE SET joined_at="
+                    "coalesce(group_members.joined_at,excluded.joined_at)",
+                    (group.chat_id, previous_chat_id),
+                )
+                await connection.execute(
                     "DELETE FROM groups WHERE chat_id=%s", (previous_chat_id,)
+                )
+
+    async def observe_member(self, chat_id: int, member: MemberObservation) -> None:
+        async with self.database.connection() as connection, connection.transaction():
+            enabled = await connection.execute(
+                "SELECT 1 FROM groups WHERE chat_id=%s AND capture_enabled FOR SHARE",
+                (chat_id,),
+            )
+            if await enabled.fetchone() is None:
+                return
+            await connection.execute(
+                """INSERT INTO users (user_id,display_name,username,is_bot,profile_seen_at)
+                VALUES (%s,%s,%s,%s,%s) ON CONFLICT (user_id) DO UPDATE SET
+                    display_name=excluded.display_name,username=excluded.username,
+                    is_bot=excluded.is_bot,profile_seen_at=excluded.profile_seen_at
+                WHERE users.profile_seen_at IS NULL OR users.profile_seen_at<=excluded.profile_seen_at""",
+                (
+                    member.user_id,
+                    member.display_name,
+                    member.username,
+                    member.is_bot,
+                    member.observed_at,
+                ),
+            )
+            if member.state == "absent":
+                await connection.execute(
+                    "DELETE FROM group_members WHERE chat_id=%s AND user_id=%s",
+                    (chat_id, member.user_id),
+                )
+            else:
+                await connection.execute(
+                    """INSERT INTO group_members (chat_id,user_id,joined_at) VALUES (%s,%s,%s)
+                    ON CONFLICT (chat_id,user_id) DO UPDATE SET joined_at=excluded.joined_at
+                    WHERE excluded.joined_at IS NOT NULL AND
+                        (group_members.joined_at IS NULL OR group_members.joined_at<excluded.joined_at)""",
+                    (
+                        chat_id,
+                        member.user_id,
+                        member.observed_at if member.state == "joined" else None,
+                    ),
                 )
 
     async def forget(self, chat_id: int) -> None:
@@ -116,7 +168,11 @@ class GroupStore:
             )
 
     async def ban(self, chat_id: int, user_id: int) -> None:
-        async with self.database.connection() as connection:
+        async with self.database.connection() as connection, connection.transaction():
+            await connection.execute(
+                "INSERT INTO users (user_id) VALUES (%s) ON CONFLICT DO NOTHING",
+                (user_id,),
+            )
             await connection.execute(
                 "INSERT INTO group_blacklist (chat_id,user_id) VALUES (%s,%s) "
                 "ON CONFLICT DO NOTHING",

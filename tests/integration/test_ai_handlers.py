@@ -258,14 +258,19 @@ class _AIHandlerFixture:
         ]
 
 
+EARLIER_ANSWER = {
+    "role": "assistant",
+    "text": "Earlier answer",
+    "sent_at": datetime.fromtimestamp(1699999990, UTC).isoformat(),
+}
+
+
 class TestAIHandler(_AIHandlerFixture):
     @pytest.mark.parametrize("continuation_action", list(ContinuationAction))
     async def test_continuation_actions_deliver_without_an_unnecessary_reply_turn(
         self, continuation_action: ContinuationAction
     ) -> None:
-        self.dialogue.recent_context.return_value = [
-            {"role": "assistant", "text": "Earlier answer"}
-        ]
+        self.dialogue.recent_context.return_value = [EARLIER_ANSWER]
 
         await self.message("Понятно, спасибо", chat=GROUP)
 
@@ -300,9 +305,7 @@ class TestAIHandler(_AIHandlerFixture):
     async def test_continuation_reaction_failure_does_not_fall_back_to_text(
         self, continuation_action: ContinuationAction, network_error: bool
     ) -> None:
-        self.dialogue.recent_context.return_value = [
-            {"role": "assistant", "text": "Earlier answer"}
-        ]
+        self.dialogue.recent_context.return_value = [EARLIER_ANSWER]
         method = SetMessageReaction(chat_id=GROUP["id"], message_id=1)
         self.requests.side_effect = (
             TelegramNetworkError(method=method, message="Delivery failed")
@@ -783,6 +786,7 @@ class TestAIHandler(_AIHandlerFixture):
         assert self.replies()[-1].text == "Hello <Anna> 💋"
 
     async def test_private_photo_and_image_document_reach_dialogue_as_bytes(self) -> None:
+        fields: dict[str, Any]
         for fields in (
             {"photo": PHOTO},
             {

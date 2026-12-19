@@ -2,6 +2,7 @@ import asyncio
 import json
 import re
 from dataclasses import replace
+from datetime import datetime
 
 from ag2 import Agent
 
@@ -16,6 +17,16 @@ _AGENT_NAME_PATTERN = re.compile(
     r"(?<!\w)(?:дашул(?:ь|я|и|е|ю|ей|ею)|dashulya)(?!\w)",  # ruff: ignore[ambiguous-unicode-character-string] -- Russian case endings and vocative.
     re.IGNORECASE,
 )
+
+
+_FOLLOWUP_SECONDS = 180
+
+
+def _fresh_answer(item: dict[str, str], now: datetime) -> bool:
+    if item.get("role") != "assistant" or not (sent_at := item.get("sent_at")):
+        return False
+    age = now.timestamp() - datetime.fromisoformat(sent_at).timestamp()
+    return 0 <= age <= _FOLLOWUP_SECONDS
 
 
 class GroupAddressing:
@@ -74,7 +85,7 @@ class GroupAddressing:
         if original is not None:
             return AddressingDecision(False, "reply_to_other")
         recent_answer = any(
-            item.get("role") == "assistant" for item in recent_conversation[-4:]
+            _fresh_answer(item, message.sent_at) for item in recent_conversation[-4:]
         )
         if not recent_answer:
             return AddressingDecision(False, "name_not_found")
@@ -101,8 +112,8 @@ class GroupAddressing:
                 external_input(
                     json.dumps(
                         {
-                            "current_message": message.context(),
                             "recent_conversation": recent_conversation,
+                            "current_message": message.context(),
                         },
                         ensure_ascii=False,
                     ),

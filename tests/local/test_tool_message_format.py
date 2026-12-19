@@ -583,11 +583,13 @@ class TestToolMessageRoundtrip:
                     ToolCallEvent(
                         "search_memory", arguments='{"query":"original","user_id":123}'
                     ),
+                    ToolCallEvent("search_memory", arguments='{"query":"original"}'),
                     ToolCallEvent(
                         "chat_history",
-                        arguments='{"sql": ["SELECT * FROM messages ORDER BY message_id LIMIT 20"], "user_id": 123}',
+                        arguments='{"sql": ["SELECT * FROM messages ORDER BY message_id LIMIT 20"]}',
                     ),
                     reply_json("Done"),
+                    raise_tool_errors=False,
                 ),
                 decision=TestConfig("false"),
             ),
@@ -612,24 +614,15 @@ class TestToolMessageRoundtrip:
                 for event in await stream.history.get_events()
                 if isinstance(event, ToolResultEvent)
             ]
-            assert len(events) == 2
-            for event in events[:1]:
-                data = next(
-                    json.loads(input_payload(part.content))
-                    for part in event.result.parts
-                    if isinstance(part, TextInput)
-                )
-                assert isinstance(data, dict)
-                blocks = data["message_blocks"]
-                assert isinstance(blocks, list)
-                block = blocks[0]
-                assert isinstance(block, dict)
-                header = block["text"]
-                assert isinstance(header, str)
-                assert f"Interlocutor user id: {user_id}" in header
-                assert f'"user_id":{user_id},"user":"Alice","username":"alice"' in header
-                other = 99 if user_id == 42 else 42
-                assert f'"user_id":{other},"user":"Alice","username":"alice"' in header
+            rejected_search, search, history = events
+            assert isinstance(rejected_search, ToolErrorEvent)
+            assert not isinstance(search, ToolErrorEvent)
+            assert not isinstance(history, ToolErrorEvent)
+            header = memory_tool_data(search)["message_blocks"][0]["text"]
+            assert f"Interlocutor user id: {user_id}" in header
+            assert f'"user_id":{user_id},"user":"Alice","username":"alice"' in header
+            other = 99 if user_id == 42 else 42
+            assert f'"user_id":{other},"user":"Alice","username":"alice"' in header
 
     async def test_injected_tools_share_formatter_and_forward_arguments(self) -> None:
         backend = AsyncMock(spec=MemoryBackend)
