@@ -24,7 +24,7 @@ class RetryingModelConfig(ModelConfig):
     """Retry transient upstream rejections for an OpenAI-compatible gateway."""
 
     def __init__(
-        self, config: ModelConfig, *, attempts: int = 2, delay: float = 0.5
+        self, config: ModelConfig, *, attempts: int = 3, delay: float = 1.0
     ) -> None:
         self.config = config
         self._attempts = attempts
@@ -35,7 +35,7 @@ class RetryingModelConfig(ModelConfig):
         return self.config.provider
 
     @property
-    def model(self) -> str:
+    def model(self) -> str | None:
         return self.config.model
 
     def copy(self) -> Self:
@@ -90,9 +90,12 @@ class _RetryingClient:
 
 
 def _retryable(error: BaseException) -> bool:
+    if getattr(error, "code", None) != "MODEL_PROVIDER_ERROR":
+        return False
     status = getattr(error, "status_code", None)
-    code = getattr(error, "code", None)
-    return status == 400 and code == "MODEL_PROVIDER_ERROR"
+    if status is None:
+        return True
+    return isinstance(status, int) and (status in {400, 403, 429} or status >= 500)
 
 
 @dataclass(frozen=True, repr=False)

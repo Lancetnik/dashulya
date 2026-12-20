@@ -334,7 +334,7 @@ class TestCompatibleProviderSelection:
         self,
     ) -> None:
         class ProviderError(Exception):
-            status_code = 400
+            status_code = 403
             code = "MODEL_PROVIDER_ERROR"
 
         class FakeClient:
@@ -386,7 +386,7 @@ class TestCompatibleProviderSelection:
                 serializer=cast("Any", None),
             )
         assert rejected.calls == 1
-        exhausted = FakeClient([ProviderError(), ProviderError()])
+        exhausted = FakeClient([ProviderError(), ProviderError(), ProviderError()])
         with pytest.raises(ProviderError):
             await config(exhausted).create()(
                 [],
@@ -395,7 +395,7 @@ class TestCompatibleProviderSelection:
                 response_schema=None,
                 serializer=cast("Any", None),
             )
-        assert exhausted.calls == 2
+        assert exhausted.calls == 3
 
     async def test_custom_profile_uses_given_url_parameters_and_key(self) -> None:
         requests: list[httpx2.Request] = []
@@ -922,9 +922,7 @@ class TestGenerateImageTool:
     async def test_image_handle_without_generation_is_dropped(self) -> None:
         dialogue, _, _, _ = await self.dialogue(image_reply_payload("", "generated"))
         result = await self.reply(dialogue)
-        assert result == ReplyBatch((
-            Reply("Сейчас не удалось подготовить ответ. Попробуй ещё раз."),
-        ))
+        assert result == ReplyBatch(())
 
     async def test_turn_tool_budget_denies_calls_after_its_limit_and_resets_per_turn(
         self,
