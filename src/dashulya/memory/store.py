@@ -230,52 +230,50 @@ class MessageStore:
         before: datetime | None = None,
     ) -> ReplyContext:
         """None selects the whole chat, including legacy ordinary reply threads."""
+        # The canonical collection key lets ordinary groups seek backwards in
+        # the primary key even when their messages span many legacy topic IDs.
         async with self.database.connection() as connection:
             cursor = await connection.execute(
                 """WITH RECURSIVE visible AS NOT MATERIALIZED (
-                    SELECT * FROM messages WHERE chat_id=%(chat)s
+                    SELECT * FROM messages WHERE collection=%(collection)s AND chat_id=%(chat)s
+                        AND sent_at IS NOT NULL
+                        AND (%(topic)s::bigint IS NULL OR topic_id=%(topic)s)
                         AND (%(before)s::timestamptz IS NULL OR (
                             sent_at<%(before)s AND (edited_at IS NULL OR edited_at<%(before)s)
                         ))
                 ), recent AS (
-                    SELECT message_id FROM visible WHERE chat_id=%(chat)s
-                        AND (%(topic)s::bigint IS NULL OR topic_id=%(topic)s)
-                        AND (%(through)s::bigint IS NULL OR message_id<=%(through)s)
-                        AND sent_at IS NOT NULL
-                        ORDER BY message_id DESC LIMIT %(limit)s
-                ), ancestors(message_id,depth) AS (
-                    SELECT message_id,0 FROM recent UNION
-                    SELECT parent.message_id,a.depth+1 FROM ancestors a
-                    JOIN visible child ON child.chat_id=%(chat)s AND child.message_id=a.message_id
-                    JOIN visible parent ON parent.collection=child.collection
-                        AND parent.message_id=child.reply_to_id
-                    WHERE a.depth<%(hops)s
-                        AND (%(topic)s::bigint IS NULL OR parent.topic_id=%(topic)s)
-                        AND parent.message_id<child.message_id AND parent.sent_at IS NOT NULL
+                    SELECT message_id,reply_to_id FROM visible
+                    WHERE (%(through)s::bigint IS NULL OR message_id<=%(through)s)
+                    ORDER BY message_id DESC LIMIT %(limit)s
+                ), ancestors(message_id,reply_to_id,depth) AS (
+                    SELECT message_id,reply_to_id,0 FROM recent UNION
+                    SELECT p.message_id,p.reply_to_id,a.depth+1 FROM ancestors a
+                    CROSS JOIN LATERAL (
+                        SELECT message_id,reply_to_id FROM visible WHERE message_id=a.reply_to_id LIMIT 1
+                    ) p WHERE a.depth<%(hops)s AND a.reply_to_id<a.message_id
                 ), selected AS MATERIALIZED (
-                    SELECT message_id,min(depth) AS depth FROM ancestors GROUP BY message_id
-                ), boundaries AS (
-                    SELECT m.collection,m.message_id,m.reply_to_id FROM visible m
-                    JOIN selected s USING(message_id) WHERE m.chat_id=%(chat)s
-                        AND s.depth=%(hops)s AND m.reply_to_id<m.message_id
-                        AND NOT EXISTS(SELECT 1 FROM selected p WHERE p.message_id=m.reply_to_id)
-                ), lineage(boundary_id,collection,message_id,reply_to_id,hops) AS (
-                    SELECT message_id,collection,message_id,reply_to_id,0 FROM boundaries
+                    SELECT message_id,reply_to_id,min(depth) AS depth FROM ancestors
+                    GROUP BY message_id,reply_to_id
+                ), lineage(boundary_id,message_id,reply_to_id,hops) AS (
+                    SELECT message_id,message_id,reply_to_id,0 FROM selected s
+                    WHERE depth=%(hops)s AND reply_to_id<message_id
+                        AND NOT EXISTS(SELECT 1 FROM selected p WHERE p.message_id=s.reply_to_id)
                     UNION ALL
-                    SELECT l.boundary_id,p.collection,p.message_id,p.reply_to_id,l.hops+1
-                    FROM lineage l JOIN visible p
-                        ON p.collection=l.collection AND p.message_id=l.reply_to_id
-                    WHERE p.message_id<l.message_id AND p.sent_at IS NOT NULL
-                        AND (%(topic)s::bigint IS NULL OR p.topic_id=%(topic)s)
+                    SELECT l.boundary_id,p.message_id,p.reply_to_id,l.hops+1
+                    FROM lineage l CROSS JOIN LATERAL (
+                        SELECT message_id,reply_to_id FROM visible WHERE message_id=l.reply_to_id LIMIT 1
+                    ) p WHERE l.reply_to_id<l.message_id
                 ), roots AS (
                     SELECT boundary_id,min(message_id) FILTER(WHERE reply_to_id IS NULL) AS root_id,
                         min(hops) FILTER(WHERE reply_to_id IS NULL) AS remaining_hops
                     FROM lineage GROUP BY boundary_id
                 ) SELECT m.*,r.boundary_id IS NOT NULL AS truncated,r.root_id,r.remaining_hops
-                FROM visible m JOIN selected s USING(message_id)
-                LEFT JOIN roots r ON r.boundary_id=m.message_id
-                WHERE m.chat_id=%(chat)s ORDER BY m.message_id""",
+                FROM selected s CROSS JOIN LATERAL (
+                    SELECT * FROM visible WHERE message_id=s.message_id LIMIT 1
+                ) m LEFT JOIN roots r ON r.boundary_id=m.message_id
+                ORDER BY m.message_id""",
                 {
+                    "collection": f"telegram:{key[0]}",
                     "chat": key[0],
                     "topic": key[1],
                     "through": through_message_id,
@@ -283,6 +281,8 @@ class MessageStore:
                     "hops": parent_hops,
                     "before": before,
                 },
+                # Specialize the seed lookup for the topic and message bounds.
+                prepare=False,
             )
             rows = await cursor.fetchall()
         return ReplyContext(

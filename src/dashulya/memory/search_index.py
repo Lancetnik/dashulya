@@ -142,19 +142,34 @@ class SearchIndex:
                 ).fetchall()
                 for row in chats:
                     await self._metadata(connection, row["collection"])
+                    await self._pending_index(connection, row["collection"])
         except BaseException:
             self.namespace = ""
             raise
 
+    @staticmethod
+    def _table_name(collection: str) -> str:
+        return "chat_" + hashlib.sha256(collection.encode()).hexdigest()[:40]
+
     def table(self, collection: str) -> sql.Identifier:
-        name = "chat_" + hashlib.sha256(collection.encode()).hexdigest()[:40]
-        return sql.Identifier(self.namespace, name)
+        return sql.Identifier(self.namespace, self._table_name(collection))
 
     def metadata(self, collection: str) -> sql.Identifier:
-        name = (
-            "chat_" + hashlib.sha256(collection.encode()).hexdigest()[:40] + "_metadata"
+        return sql.Identifier(self.namespace, self._table_name(collection) + "_metadata")
+
+    async def _pending_index(
+        self, connection: AsyncConnection[dict[str, Any]], collection: str
+    ) -> None:
+        # Historical variants can stay vectorless indefinitely. Keep them out
+        # of the durable queue of current blocks that need provider work.
+        name = self._table_name(collection)
+        await connection.execute(
+            sql.SQL("""CREATE INDEX IF NOT EXISTS {} ON {} (message_id)
+                WHERE valid_until IS NULL AND embedding IS NULL""").format(
+                sql.Identifier(name + "_pending_idx"),
+                sql.Identifier(self.namespace, name),
+            )
         )
-        return sql.Identifier(self.namespace, name)
 
     async def _metadata(
         self, connection: AsyncConnection[dict[str, Any]], collection: str
@@ -215,8 +230,8 @@ class SearchIndex:
 
     async def prepare(
         self, *, collection: str | None = None, batch_size: int = 512
-    ) -> int:
-        """Commit one bounded lexical batch; embeddings are attached separately."""
+    ) -> list[str]:
+        """Commit one lexical batch and return the collections it changed."""
         await self.initialize()
         async with (
             self._prepare_lock,
@@ -231,7 +246,7 @@ class SearchIndex:
             )
             pending = await cursor.fetchall()
             if not pending:
-                return 0
+                return []
             collections = sorted({r["collection"] for r in pending})
             for chat in collections:
                 ids = [r["message_id"] for r in pending if r["collection"] == chat]
@@ -246,7 +261,7 @@ class SearchIndex:
                 )
                 rows = await cursor.fetchall()
                 table = self.table(chat)
-                name = "chat_" + hashlib.sha256(chat.encode()).hexdigest()[:40]
+                name = self._table_name(chat)
                 exists = await (
                     await connection.execute(
                         sql.SQL("SELECT collection FROM {} WHERE collection=%s").format(
@@ -326,19 +341,14 @@ class SearchIndex:
                     await connection.execute(
                         sql.SQL("CREATE INDEX ON {} (author_id,sent_at)").format(table)
                     )
-                    await connection.execute(
-                        sql.SQL(
-                            "CREATE INDEX ON {} (vector_key) WHERE embedding IS NULL"
-                        ).format(table)
-                    )
-                if exists is None:
+                    await self._pending_index(connection, chat)
                     await connection.execute(sql.SQL("ANALYZE {}").format(table))
             async with connection.cursor() as cursor:
                 await cursor.executemany(
                     "DELETE FROM search_pending WHERE collection=%(collection)s AND message_id=%(message_id)s AND version=%(version)s",
                     pending,
                 )
-            return len(pending)
+            return collections
 
     async def bindings(
         self, *, chat_id: int | None = None, collection: str | None = None
@@ -359,36 +369,51 @@ class SearchIndex:
     ) -> list[str]:
         return list(await self.bindings(chat_id=chat_id, collection=collection))
 
-    async def embed_pending(self) -> None:
-        """Reuse durable vectors; create only missing current full-block payloads."""
-        for chat in await self.chats():
+    async def embed_pending(self, chats: list[str]) -> None:
+        """Drain current blocks in bounded batches, including interrupted work."""
+        for chat in chats:
             table = self.table(chat)
-            async with self.database.connection() as connection:
-                cursor = await connection.execute(
-                    sql.SQL(
-                        "SELECT d.payload FROM {} d LEFT JOIN embeddings e ON e.cache_key=d.vector_key "
-                        "WHERE d.valid_until IS NULL AND d.embedding IS NULL AND e.cache_key IS NULL"
-                    ).format(table)
+            after: int | None = None
+            while True:
+                async with self.database.connection() as connection:
+                    cursor = await connection.execute(
+                        sql.SQL(
+                            "SELECT message_id,payload FROM {} "
+                            "WHERE valid_until IS NULL AND embedding IS NULL "
+                            "AND (%s::bigint IS NULL OR message_id>%s) "
+                            "ORDER BY message_id LIMIT 512"
+                        ).format(table),
+                        (after, after),
+                        prepare=False,
+                    )
+                    batch = await cursor.fetchall()
+                if not batch:
+                    break
+                after = batch[-1]["message_id"]
+                await self.vectors.vectors(
+                    [r["payload"] for r in batch], load_vectors=False
                 )
-                payloads = [r["payload"] for r in await cursor.fetchall()]
-            if payloads:
-                await self.vectors.vectors(payloads, load_vectors=False)
-            async with self.database.connection() as connection:
-                await connection.execute(
-                    sql.SQL(
-                        "WITH updated AS (UPDATE {} d SET embedding=e.embedding FROM embeddings e "
-                        "WHERE d.embedding IS NULL AND d.vector_key=e.cache_key RETURNING d.message_id,d.depth) "
-                        "UPDATE {} m SET embedded=true FROM updated u WHERE m.message_id=u.message_id AND m.depth=u.depth"
-                    ).format(table, self.metadata(chat))
-                )
+                # Rejoin by the current content key: an edit may have replaced
+                # the document while the provider was running.
+                async with self.database.connection() as connection:
+                    await connection.execute(
+                        sql.SQL(
+                            "WITH updated AS (UPDATE {} d SET embedding=e.embedding FROM embeddings e "
+                            "WHERE d.message_id=ANY(%s) AND d.embedding IS NULL AND d.vector_key=e.cache_key "
+                            "RETURNING d.message_id,d.depth) "
+                            "UPDATE {} m SET embedded=true FROM updated u "
+                            "WHERE m.message_id=u.message_id AND m.depth=u.depth"
+                        ).format(table, self.metadata(chat)),
+                        ([r["message_id"] for r in batch],),
+                    )
+                if len(batch) < 512:
+                    break
 
-    async def finish(self) -> None:
+    async def finish(self, chats: list[str] | None = None) -> None:
         """Build ANN indexes after bulk loading, then maintain them incrementally."""
-        for chat in await self.chats():
+        for chat in chats if chats is not None else await self.chats():
             table = self.table(chat)
-            name = (
-                "chat_" + hashlib.sha256(chat.encode()).hexdigest()[:40] + "_vector_idx"
-            )
+            name = self._table_name(chat) + "_vector_idx"
             async with self.database.connection() as connection:
                 existing = await (
                     await connection.execute(

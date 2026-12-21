@@ -79,9 +79,13 @@ this trade-off and replaces the per-request snapshots from ADR 0008.
 
 A PostgreSQL trigger queues changed originals and their two-level reply
 dependents. The worker prepares bounded batches and reuses existing vectors.
-It creates missing full-block embeddings and attaches them to the derived
-index; it no longer reloads the entire corpus or invalidates every chat after
-a new message. Bulk initialization and ANN construction precede readiness.
+Normal refreshes visit only collections with pending revisions or changed reply
+blocks. A partial index per collection tracks current blocks without vectors,
+excluding historical variants. Startup and retries check all such queues so a
+committed lexical batch survives an interruption before vector attachment.
+The worker fetches at most 512 payloads at a time and matches cached vectors
+by the current content key before updating documents and coverage together.
+Bulk initialization and ANN construction precede readiness.
 Pending revisions are immediately searchable through a bounded SQL lexical
 delta (128 anchors); stale index documents are excluded. Coverage exposes
 unindexed blocks, including any backlog beyond that bounded delta.
@@ -491,7 +495,9 @@ input, while each original retains its user/assistant API role and
 only original message IDs can become reply targets.
 
 `MessageStore.context()` returns `ReplyContext`: bounded messages plus
-`truncated_threads` navigation metadata. For depth-cut boundaries, the SQL reader
+`truncated_threads` navigation metadata. The reader uses the canonical Telegram
+collection and message ID to seek the recent window and follow individual reply
+links, retaining chat, topic and time checks. For depth-cut boundaries, the SQL reader
 continues through IDs/reply links only and resolves a root within the selected
 chat/topic. The formatter attaches `truncated_thread` JSON to each boundary record,
 with `root_id` and an optional `source_id`; the agent can read a known root through

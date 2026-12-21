@@ -28,11 +28,17 @@ class IndexingWorker:
         self._needs_refresh = True
 
     async def refresh_once(self) -> None:
+        # A previous attempt may have committed lexical batches before failing
+        # to attach vectors. Recover all queues at startup and after failures.
+        recover = self._needs_refresh
+        self._needs_refresh = True
         pending = await self.store.pending(limit=None)
-        while await self.index.prepare():
-            pass
-        await self.index.finish()
-        await self.index.embed_pending()
+        changed = {row["collection"] for row in pending}
+        while batch := await self.index.prepare():
+            changed.update(batch)
+        chats = await self.index.chats() if recover else sorted(changed)
+        await self.index.finish(chats)
+        await self.index.embed_pending(chats)
         # A newer edit cannot be acknowledged by an older embedding batch.
         await self.store.indexed(pending)
         self._needs_refresh = False
