@@ -62,6 +62,13 @@ This does not analyze the video images or transcribe audio.
   cache or Telegram when a file reference is available.
 - **Search the web.** With `KEENABLE_API_KEY` configured, find current public information
   through Keenable and read source pages, with links in the answer.
+- **Draw images.** With image generation configured, ask in a group or private
+  chat and she generates one photo per turn (816×816). `IMAGE_PROVIDER=openai`
+  (default) uses the cheapest OpenAI Images profile (`quality=low`,
+  `complexity=low`) and requires `IMAGE_MODEL` and API credit. The owner is
+  unlimited; other participants get two images per day across all chats and each
+  chat allows twenty per day (owner excluded), reset at local midnight. Image
+  editing, reference images and whisper generation are not supported.
 - **Check calculations.** The reply agent runs a subset of Python locally with
   [Monty](https://github.com/pydantic/monty), without host files, network access
   or third-party packages. Successful `run_code` calls share variables, imports
@@ -409,9 +416,9 @@ and `send` stages and retains the confirmed chunk count without retrying.
 Confirmed reactions log `Reaction delivered` with chat/message IDs, normalized
 emoji, duration and `outcome=sent`; rejected or unconfirmed attempts retain their
 separate outcomes. Rate limits log `Reaction rate limited` with `retry_after`
-in seconds and `outcome=rate_limited`. Typing errors produce a redacted warning.
-The typing task is cancelled and awaited when generation ends, so it cannot
-delay reply delivery.
+in seconds and `outcome=rate_limited`. Typing and photo-upload errors produce a
+redacted warning. Each chat action task is cancelled and awaited when its scope
+ends, so it cannot delay reply delivery.
 Agent output text and incoming whisper questions are included with credential
 redaction. Whisper questions appear as `input_text` on `AI request started`,
 alongside `user_name` and the usual sender/chat/update IDs. Other input
@@ -451,6 +458,29 @@ Telegram user ID for `OWNER_USER_ID`. The existing local setup already has
 credentials. Your `.env` stays out of Git and the Docker build context. The reply
 and classification models default to `gpt-6-luna`; model, timezone and local storage
 settings are listed in [.env.example](.env.example).
+
+`MODEL_PROVIDER=compatible` switches text replies, classifiers and memory
+embeddings to any OpenAI-compatible gateway configured by `COMPATIBLE_BASE_URL`
+(for example `https://gateway.example/v1`) and `COMPATIBLE_API_KEY`. The compatible
+provider uses the Responses API for replies and classifiers and accepts the
+configured model names (`OPENAI_MODEL`, `OPENAI_DECISION_MODEL`).
+
+Image generation is controlled by `IMAGE_PROVIDER`:
+- `openai` (default): set `IMAGE_MODEL` (for example `gpt-image-2.6-flare`) to
+  enable the tool. Without it the tool is absent. The provider uses the existing
+  `OPENAI_API_KEY` against the Images API; your OpenAI organization may need API
+  Organization Verification before GPT Image models are available. Requests use
+  the cheapest profile (`quality=low`, `complexity=low`, `816x816`, one image).
+- `compatible`: uses the configured OpenAI-compatible gateway
+  (`COMPATIBLE_BASE_URL`, `COMPATIBLE_API_KEY`) and `IMAGE_MODEL`; requests use
+  `quality=low`, `size=1024x1024` and one image.
+
+Both providers cap prompts at 1000 characters, send one `send_photo` with a caption
+of up to 1024 characters and never retry automatically. OpenAI output token counts
+are logged with each generation. `IMAGE_USER_DAILY_LIMIT` (default `2`) and
+`IMAGE_CHAT_DAILY_LIMIT` (default `20`) set the daily per-account and per-chat
+allowances for non-owner senders; the owner is unlimited and does not consume the
+chat allowance.
 
 Set `KEENABLE_API_KEY` to enable [Keenable MCP tools](https://docs.keenable.ai/mcp-server).
 The reply agent receives `search_web_pages` (five results with bounded snippets) and

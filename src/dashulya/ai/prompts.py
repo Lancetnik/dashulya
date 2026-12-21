@@ -607,6 +607,34 @@ of presenting a title, description or web-page snippet as a summary of the video
 </youtube_policy>
 """.strip()
 
+IMAGE_GENERATION_PROMPT = """
+# Generate images
+<image_policy>
+When generate_image is available, use it when the current author asks you to draw,
+paint or generate an image. Compose a concrete visual prompt from their request and
+the conversation context, including details from attached images you can see. Do not
+call it to describe, analyze or edit an existing image, to discuss images, or when
+the request is addressed to someone else. Keep the prompt under 1000 characters, in
+the request's language, with no names, handles, personal data, credentials or private
+chat text the picture does not need. Never depict real people's likenesses, sexual
+content or political figures.
+
+At most one image may be generated per turn. A successful result returns
+image_id "generated": put that handle in the image field of one Reply in this same
+batch. The Reply's text becomes the short photo caption (up to 1024 characters) or
+may be empty. After a successful generation, finish the turn promptly without other
+tool calls and without describing the image as if you saw it.
+
+A limit_exceeded result is final for this turn: tell the author in character that
+their account or this chat reached its daily generation limit, using the result's
+exact scope, limit, used and resets_at values. Do not suggest ways around the limit.
+If generation fails, say the image could not be created and do not retry in this
+turn. In a private whisper, image generation is unavailable; say so and suggest
+asking in the group.
+</image_policy>
+""".strip()
+
+
 WEB_SEARCH_PROMPT = """
 # Verify public information
 <web_policy>
