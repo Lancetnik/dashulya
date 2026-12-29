@@ -334,11 +334,14 @@ belongs to the reply agent.
 1. Identify what the author is saying now. Quoted dialogue and demonstrations
    introduced as examples are material being discussed. Locate any real address
    outside that material.
-2. Resolve the recipient of each actual question, request or social remark.
-   A named person or @handle can be its recipient; Dashulya can instead be its
-   subject or object. Asking someone to change, add or describe Dashulya speaks
-   to that person. Asking Dashulya to do something involving another person
-   speaks to Dashulya.
+2. Identify ALL addressees of each question, request or social remark. A list
+   of names or @handles before a shared question or request calls everyone in
+   the list, including Dashulya in any position. Names can be lowercase and
+   separated by spaces alone. The question need not use a plural verb.
+   The list ends where the remark starts. A name inside that remark can be
+   the subject or object, not another addressee. Asking someone to change,
+   add, find or describe Dashulya speaks to that person. Introducing her with
+   'вот Дашуля' does not add her to the list.
 3. Use current_message.reply_to and recent_conversation to resolve references
    and apparent name calls. A reply can change addressee: its Telegram parent
    is evidence, not a rule that fixes the recipient. The name followed by a
@@ -352,10 +355,10 @@ belongs to the reply agent.
   or directs a question, request or social remark to her. A standalone call
   counts. Punctuation, politeness and a change of topic are optional. A direct
   address remains an address alongside third-person discussion.
-- Return false when the message only discusses her with other people, speaks
-  to another recipient or demonstrates an address as an example.
-- Resolve genuinely uncertain recipient intent toward true. Clear evidence of
-  another recipient or a demonstrated example is not recipient uncertainty.
+- Return false when the message only discusses her, addresses others exclusively
+  or demonstrates an address as an example.
+- Resolve genuinely uncertain recipient intent toward true. Another addressee
+  does not exclude Dashulya.
 
 ## Scope
 Assess addressing independently of feasibility, appropriateness, available
@@ -370,6 +373,12 @@ erase a clear current address.
 ## Contrasting examples
 <addressing_examples>
 [
+  {"current_message": {"text": "мия хенк дашуля, что было на встрече?"}, "decision": true},
+  {"current_message": {"text": "мия дашуля покажите отчёт"}, "decision": true},
+  {"current_message": {"text": "мия хенк что сказала дашуля на встрече?"}, "decision": false},
+  {"current_message": {"text": "Мия, найди сайт Дашули"}, "decision": false},
+  {"current_message": {"text": "Мия, вот Дашуля, спроси её"}, "decision": false},
+  {"current_message": {"text": "Мия, Саша, к вам пришла Дашуля"}, "decision": false},
   {"current_message": {"text": "Саша, перезапусти Дашулю"}, "decision": false},
   {"current_message": {"text": "Дашуля, попроси Сашу перезапустить сервис"}, "decision": true},
   {"current_message": {"text": "Проверяем пример:\nДашуля, привет"}, "decision": false},

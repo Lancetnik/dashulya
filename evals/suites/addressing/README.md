@@ -8,8 +8,8 @@ The single private dataset lives under ignored `evals/datasets/addressing/`. Rea
 README for provenance, coverage, annotation policy and split limitations.
 Generated inputs, predictions and reports belong under `evals/runs/`.
 
-The maintained local dataset is `evals/datasets/addressing`: 366 cases,
-including 11 reviewed regressions (eight silent, three reply). It preserves
+The maintained local dataset is `evals/datasets/addressing`: 367 cases,
+including 12 reviewed regressions (eight silent, four reply). It preserves
 the existing inputs and test partition; the additions are calibration data.
 Future reviewed cases update this dataset in place. Five additions
 were classified by an older workflow and no longer pass the production name
@@ -17,8 +17,9 @@ gate; their semantic intent and current routing are recorded separately.
 
 ## Dataset contract
 
-- `inputs.jsonl`: exactly `case_id` and `input`, where `input` is the production
-  classifier payload, including the current message and recent conversation.
+- `inputs.jsonl`: exactly `case_id` and `input`. The first 366 frozen inputs
+  retain historical context formatting. The latest regression uses the current
+  named classifier payload (`reply_to: null`, `recent_conversation: []`).
 - `cases.jsonl`: the same IDs, `partition` (`calibration` or `test`),
   `metric_eligible`, and evaluator-only `gold.should_reply` boolean with a
   rationale and confidence. Runtime decisions are separate observations.

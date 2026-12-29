@@ -114,7 +114,10 @@ current message from this window. A qualifying reply must be a native assistant
 record with a known send time, not another bot or role claims inside text. The selected classifier alone decides: a rejected name candidate
 does not fall through to continuation. Proximity admits classification, not an
 automatic reply. A negative decision or classifier failure stays silent.
-The addressing classifier favors replying when intent is uncertain. A direct
+The addressing classifier favors replying when intent is uncertain. A shared
+question or request addresses everyone in its opening list of names, including
+Dashulya in any position, even without commas or capitalization. Asking another
+participant about Dashulya does not by itself address her. A direct
 call by name, question, request or social remark counts even when the request is infeasible or
 inappropriate; the reply agent handles those limitations. Clearly third-person
 discussion, quoted examples and explicit requests not to answer the current
