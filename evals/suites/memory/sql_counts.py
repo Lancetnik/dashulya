@@ -60,7 +60,7 @@ def matches_count_sql(query: str, aggregation: dict[str, Any]) -> bool:
     after = instant(aggregation["after_inclusive"]).isoformat()
     before = instant(aggregation["before_exclusive"]).isoformat()
     expected_sql = (
-        f"SELECT count(*) FROM messages WHERE author_id = {author} "  # ruff: ignore[hardcoded-sql-expression] -- Parse-only trusted gold SQL.
+        f"SELECT count(*) FROM messages WHERE author_id = {author} "  # ruff: ignore[suspicious-sql-string-construction] -- Parse-only trusted gold SQL.
         f"AND sent_at >= TIMESTAMPTZ '{after}' AND sent_at < TIMESTAMPTZ '{before}' "
         f"AND text ILIKE '{pattern}'"
     )

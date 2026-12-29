@@ -5,7 +5,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from aiogram import Bot, Dispatcher
-from aiogram.types import Update, User
+from aiogram.types import Update
 
 from dashulya.database import Database
 from dashulya.database.migrate import migrate
@@ -21,6 +21,7 @@ from tests.support import (
     DecisionOverride,
     DialogueOverride,
     RecorderOverride,
+    bot_info,
 )
 
 BOT_TOKEN = "123456789:TEST_ONLY_NOT_A_REAL_BOT_TOKEN"
@@ -46,7 +47,7 @@ class TestGroupTracking:
         me_patch = patch.object(
             self.bot,
             "me",
-            AsyncMock(return_value=User(**BOT_USER, username="dashulya_bot")),
+            AsyncMock(return_value=bot_info(self.bot)),
         )
         me_patch.start()
         self.cleanup.callback(me_patch.stop)

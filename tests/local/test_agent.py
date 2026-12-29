@@ -11,7 +11,6 @@ import pytest
 from ag2.config import OpenAIDecisionsConfig, OpenAIResponsesConfig
 from ag2.testing import TestConfig, TrackingConfig
 from aiogram import Bot
-from aiogram.types import User
 from pydantic import ValidationError
 
 from dashulya.ai.addressing import GroupAddressing
@@ -34,6 +33,7 @@ from tests.support import (
     BotOverride,
     MemoryOverride,
     ModelOverrides,
+    bot_info,
     reply_json,
 )
 
@@ -310,14 +310,7 @@ class TestAgentAPI:
             with patch.object(
                 bot,
                 "me",
-                AsyncMock(
-                    return_value=User(
-                        id=bot.id,
-                        is_bot=True,
-                        first_name="Dashulya",
-                        username="dashulya_bot",
-                    )
-                ),
+                AsyncMock(return_value=bot_info(bot)),
             ):
                 addressing = await container.get(GroupAddressing)
             recent = (

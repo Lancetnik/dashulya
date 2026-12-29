@@ -7,7 +7,7 @@ from ag2 import Agent
 from ag2.config import ModelConfig
 from ag2.events import TextInput, ToolResultEvent
 from aiogram import Bot
-from aiogram.types import StickerSet
+from aiogram.types import BotFullInfo, StickerSet
 from dishka import Provider, provide
 from dishka_ag2 import AG2Scope
 
@@ -41,6 +41,28 @@ def activated_group_registry() -> GroupRegistry:
         chat_id, "Group", active=True, capture_enabled=True
     )
     return GroupRegistry(repository)
+
+
+def bot_info(bot: Bot) -> BotFullInfo:
+    """Telegram's getMe response, distinct from a message sender's User."""
+    return BotFullInfo(
+        id=bot.id,
+        is_bot=True,
+        first_name="Dashulya",
+        username="dashulya_bot",
+        can_join_groups=True,
+        can_read_all_group_messages=True,
+        supports_guest_queries=False,
+        supports_inline_queries=False,
+        needs_inline_query_location=False,
+        can_connect_to_business=False,
+        has_main_web_app=False,
+        has_topics_enabled=False,
+        allows_users_to_create_topics=False,
+        has_topic_sidebar=False,
+        can_manage_bots=False,
+        supports_join_request_queries=False,
+    )
 
 
 def dashulya_sticker_set() -> StickerSet:

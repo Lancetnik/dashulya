@@ -19,7 +19,7 @@ from aiogram.methods import (
     SendMessage,
     TelegramMethod,
 )
-from aiogram.types import InlineKeyboardMarkup, Message, Update, User
+from aiogram.types import InlineKeyboardMarkup, Message, Update
 from dishka import Provider, provide
 from dishka_ag2 import AG2Scope
 
@@ -34,7 +34,7 @@ from dashulya.memory.store import MessageStore
 from dashulya.memory.vectors import EmbeddingCache
 from dashulya.storage.groups import GroupStore
 from tests.integration.test_ai_handlers import administrator
-from tests.support import TEST_API_KEY, BotOverride, ModelOverrides, reply_json
+from tests.support import TEST_API_KEY, BotOverride, ModelOverrides, bot_info, reply_json
 
 CHAT: dict[str, Any] = {"id": -100123, "type": "supergroup", "title": "Group"}
 OWNER: dict[str, Any] = {"id": 42, "is_bot": False, "first_name": "Owner"}
@@ -100,7 +100,7 @@ class TestGroupSettings:
     async def telegram(self, bot: Bot, method: TelegramMethod[Any], **kwargs: Any) -> Any:
         self.api.append(method)
         if isinstance(method, GetMe):
-            return User(**BOT)
+            return bot_info(bot)
         if isinstance(method, GetChatAdministrators):
             if self.lookup_fails:
                 raise TelegramNetworkError(method, "Synthetic lookup failure")

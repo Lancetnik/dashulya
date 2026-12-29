@@ -90,6 +90,7 @@ class TestConcurrentReplies:
         async def send(bot: Bot, method: TelegramMethod[Any], **kwargs: Any) -> Any:
             if not isinstance(method, SendMessage):
                 return True
+            assert method.chat_id is not None
             self.sent.append(method)
             return Message.model_validate({
                 "message_id": 100 + len(self.sent),
