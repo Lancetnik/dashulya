@@ -207,7 +207,12 @@ class TestAgentAPI:
             assert schema["required"] == ["messages"]
             assert schema["properties"]["messages"]["maxItems"] == 3
             item_schema = schema["$defs"]["Reply"]
-            assert item_schema["required"] == ["text", "reply_to_message_id", "sticker"]
+            assert item_schema["required"] == [
+                "text",
+                "reply_to_message_id",
+                "sticker",
+                "image",
+            ]
             assert not item_schema["additionalProperties"]
             assert not output_format["schema"]["additionalProperties"]
             instructions = request["instructions"]

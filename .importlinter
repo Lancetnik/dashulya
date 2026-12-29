@@ -42,7 +42,7 @@ type = layers
 containers =
     dashulya.ai
 layers =
-    agents | dialogue | addressing | embeddings
+    agents | dialogue | addressing | embeddings | image_generation
     tools
     message_format
     prompts

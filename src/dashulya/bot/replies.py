@@ -8,10 +8,16 @@ from time import perf_counter
 from aiogram import Bot
 from aiogram.enums import ChatMemberStatus
 from aiogram.exceptions import TelegramAPIError
-from aiogram.types import EphemeralMessageParameters, Message, ReplyParameters
+from aiogram.types import (
+    BufferedInputFile,
+    EphemeralMessageParameters,
+    Message,
+    ReplyParameters,
+)
 
 from dashulya.ai.dialogue import Dialogue
-from dashulya.bot.chat_actions import typing
+from dashulya.ai.tools.image_generation import ImageGenerationTurn
+from dashulya.bot.chat_actions import typing, upload_photo
 from dashulya.bot.formatting import render_markdown
 from dashulya.bot.images import ImageInputError, TelegramImages
 from dashulya.bot.messages import conversation_key, message_text, replying_to
@@ -21,6 +27,18 @@ from dashulya.domain.messages import ImageAttachment, ImageOmission, Reply, Repl
 from dashulya.observability import exception_fields, reply_log_fields
 
 logger = logging.getLogger(__name__)
+
+CAPTION_MAX_UTF16_UNITS = 1024
+
+
+def _utf16_units(text: str) -> int:
+    return len(text.encode("utf-16-le")) // 2
+
+
+def _image_filename(media_type: str) -> str:
+    return {"image/jpeg": "generated.jpg", "image/webp": "generated.webp"}.get(
+        media_type, "generated.png"
+    )
 
 
 @dataclass
@@ -308,6 +326,7 @@ class ReplyDelivery:
             text = f"Reply to poll:\n{message_text(parent)}\n\n{text}"
         async with typing(self._bot, message):
             generated = False
+            image_turn = ImageGenerationTurn()
             try:
                 images = await self._load_images(message) if message.chat.id > 0 else ()
                 reply = await self._dialogue.reply(
@@ -322,7 +341,8 @@ class ReplyDelivery:
                         reply_to_id=message.reply_to_message.message_id
                         if message.reply_to_message is not None
                         else None,
-                    )
+                    ),
+                    image_turn=image_turn,
                 )
                 messages = reply.messages
                 generated = True
@@ -346,11 +366,16 @@ class ReplyDelivery:
                         "duration_ms": round((perf_counter() - started) * 1000),
                     },
                 )
-                messages = (
-                    Reply(
-                        "Сейчас не удалось подготовить ответ. Попробуй ещё раз чуть позже."
-                    ),
-                )
+                if image_turn.image is not None:
+                    # The provider already generated the image; deliver it without a caption.
+                    generated = True
+                    messages = (Reply(image="generated"),)
+                else:
+                    messages = (
+                        Reply(
+                            "Сейчас не удалось подготовить ответ. Попробуй ещё раз чуть позже."
+                        ),
+                    )
         if not messages:
             # Intentional silence or a reaction already handled within the turn.
             return
@@ -364,7 +389,7 @@ class ReplyDelivery:
                 else nullcontext()
             ):
                 with replying_to(message) if generated else nullcontext():
-                    await self._deliver(message, messages, progress)
+                    await self._deliver(message, messages, progress, image_turn)
         except Exception as error:
             logger.warning(
                 "AI reply delivery failed",
@@ -389,7 +414,11 @@ class ReplyDelivery:
         )
 
     async def _deliver(
-        self, message: Message, messages: tuple[Reply, ...], progress: _DeliveryProgress
+        self,
+        message: Message,
+        messages: tuple[Reply, ...],
+        progress: _DeliveryProgress,
+        images: ImageGenerationTurn,
     ) -> None:
         for index, item in enumerate(messages):
             target = item.reply_to_message_id
@@ -409,6 +438,46 @@ class ReplyDelivery:
                 progress.stage = "render"
                 continue
             chunks = list(render_markdown(item.text))
+            if item.image is not None:
+                generated = images.image
+                if generated is None:
+                    logger.warning(
+                        "Generated image unavailable for delivery",
+                        extra={
+                            "chat_id": message.chat.id,
+                            "message_id": message.message_id,
+                        },
+                    )
+                else:
+                    caption = (
+                        chunks[0]
+                        if len(chunks) == 1
+                        and _utf16_units(chunks[0][0]) <= CAPTION_MAX_UTF16_UNITS
+                        else None
+                    )
+                    progress.stage = "send"
+                    async with upload_photo(self._bot, message):
+                        await message.answer_photo(
+                            BufferedInputFile(
+                                generated.data,
+                                filename=_image_filename(generated.media_type),
+                            ),
+                            caption=caption[0] if caption is not None else None,
+                            caption_entities=(
+                                caption[1] if caption is not None else None
+                            ),
+                            parse_mode=None,
+                            direct_messages_topic_id=(
+                                message.direct_messages_topic.topic_id
+                                if message.direct_messages_topic
+                                else None
+                            ),
+                            reply_parameters=reply_parameters,
+                        )
+                    progress.chunk_count += 1
+                    progress.stage = "render"
+                    if not chunks or caption is not None:
+                        continue
             collapse = sum(len(chunk) for chunk, _ in chunks) > 600 or any(
                 entity.type == "pre" for _, entities in chunks for entity in entities
             )

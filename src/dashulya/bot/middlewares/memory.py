@@ -8,7 +8,13 @@ from aiogram.client.session.middlewares.base import (
     NextRequestMiddlewareType,
 )
 from aiogram.enums import ChatType
-from aiogram.methods import SendMessage, SendRichMessage, SendSticker, TelegramMethod
+from aiogram.methods import (
+    SendMessage,
+    SendPhoto,
+    SendRichMessage,
+    SendSticker,
+    TelegramMethod,
+)
 from aiogram.methods.base import Response, TelegramType
 from aiogram.types import Message, TelegramObject, Update
 
@@ -89,12 +95,12 @@ class CaptureSentMessagesMiddleware(BaseRequestMiddleware):
     ) -> Response[TelegramType]:
         response = await make_request(bot, method)
         if (
-            isinstance(method, (SendMessage, SendRichMessage, SendSticker))
+            isinstance(method, (SendMessage, SendPhoto, SendRichMessage, SendSticker))
             and method.ephemeral_message_parameters is not None
         ):
             return response
         if isinstance(response, Message) and isinstance(
-            method, (SendMessage, SendRichMessage, SendSticker)
+            method, (SendMessage, SendPhoto, SendRichMessage, SendSticker)
         ):
             if response.chat.type in {ChatType.GROUP, ChatType.SUPERGROUP}:
                 group = await self._groups.get(response.chat.id)
@@ -109,6 +115,8 @@ class CaptureSentMessagesMiddleware(BaseRequestMiddleware):
                     else method.rich_message.markdown
                 )
                 if isinstance(method, SendRichMessage)
+                else method.caption
+                if isinstance(method, SendPhoto)
                 else None
             )
             saved = response.model_copy(

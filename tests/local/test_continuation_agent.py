@@ -1,10 +1,14 @@
 import json
 
 import pytest
+from ag2 import ResponseSchema
 from ag2.testing import TestConfig, TrackingConfig
 from pydantic import ValidationError
 
-from dashulya.ai.agents.factory import create_continuation_agent
+from dashulya.ai.agents.factory import (
+    create_continuation_agent,
+    strict_response_schema,
+)
 from dashulya.domain.messages import ContinuationAction
 
 
@@ -33,3 +37,20 @@ async def test_continuation_agent_rejects_unlisted_actions(invalid: str | bool) 
     reply = await agent.ask("A follow-up message")
     with pytest.raises(ValidationError):
         await reply.content()
+
+
+def test_continuation_schema_has_no_ref_siblings() -> None:
+    schema = strict_response_schema(ResponseSchema(ContinuationAction))
+    assert schema.json_schema is not None
+
+    def walk(node: object) -> None:
+        if isinstance(node, dict):
+            if "$ref" in node:
+                assert set(node) == {"$ref"}
+            for value in node.values():
+                walk(value)
+        elif isinstance(node, list):
+            for item in node:
+                walk(item)
+
+    walk(schema.json_schema)

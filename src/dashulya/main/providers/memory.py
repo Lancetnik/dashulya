@@ -34,7 +34,17 @@ class MemoryProvider(Provider):
     async def memory(
         self, settings: Settings, store: MessageStore
     ) -> AsyncIterator[ChatMemoryService]:
-        client = AsyncOpenAI(api_key=settings.openai_api_key, timeout=60, max_retries=1)
+        if settings.model_provider == "compatible":
+            client = AsyncOpenAI(
+                api_key=settings.compatible_api_key,
+                base_url=settings.compatible_base_url,
+                timeout=60,
+                max_retries=1,
+            )
+        else:
+            client = AsyncOpenAI(
+                api_key=settings.openai_api_key, timeout=60, max_retries=1
+            )
         try:
             vectors = EmbeddingCache(store.database, MemoryEmbeddings(client))
             memory = HybridChatMemory(

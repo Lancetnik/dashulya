@@ -94,7 +94,7 @@ class AddressingDecision:
 
 @dataclass(frozen=True)
 class Reply:
-    """One output message: Markdown text or an emotion from Dashulya's sticker set."""
+    """One output message: Markdown text, a sticker, or a generated image."""
 
     text: str = ""
     reply_to_message_id: Annotated[
@@ -104,10 +104,19 @@ class Reply:
         ),
     ] = None
     sticker: StickerEmotion | None = None
+    image: Annotated[
+        str | None,
+        Field(
+            description='Image handle from this turn\'s successful generate_image result ("generated"); null when the reply has no generated image. Set it on one output to send that image; text alongside an image becomes its short caption.',
+        ),
+    ] = None
 
     def __post_init__(self) -> None:
         if self.sticker is not None and self.text.strip():
             error_message = "A reply must contain either text or a sticker, not both."
+            raise ValueError(error_message)
+        if self.sticker is not None and self.image is not None:
+            error_message = "A reply cannot contain both a sticker and an image."
             raise ValueError(error_message)
 
 

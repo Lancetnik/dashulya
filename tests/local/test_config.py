@@ -159,3 +159,117 @@ class TestSettings:
             assert "keen-test" not in repr(settings)
             os.environ["KEENABLE_API_KEY"] = " "
             assert load_settings().keenable_api_key == ""
+
+    @patch("dashulya.main.config.load_dotenv")
+    def test_image_generation_settings_default_to_disabled_and_validate_limits(
+        self, mock_load_dotenv: MagicMock, subtests: pytest.Subtests
+    ) -> None:
+        env = {
+            "BOT_TOKEN": BOT_TOKEN,
+            "OPENAI_API_KEY": "test-key",  # pragma: allowlist secret -- Synthetic key.
+            "OWNER_USER_ID": "42",
+            "DATABASE_URL": "postgresql://localhost/dashulya",
+        }
+        with patch.dict(os.environ, env, clear=True):
+            settings = load_settings()
+            assert settings.image_provider == "openai"
+            assert settings.image_model == ""
+            assert not settings.image_generation_enabled
+            assert settings.image_user_daily_limit == 2
+            assert settings.image_chat_daily_limit == 20
+            os.environ["IMAGE_PROVIDER"] = " OpenAI "
+            settings = load_settings()
+            assert settings.image_provider == "openai"
+            assert not settings.image_generation_enabled
+            with (
+                patch.dict(os.environ, {"IMAGE_PROVIDER": "unknown"}),
+                pytest.raises(ValueError, match="IMAGE_PROVIDER"),
+            ):
+                load_settings()
+            os.environ["IMAGE_MODEL"] = " gpt-image-2.6-flare "
+            os.environ["IMAGE_USER_DAILY_LIMIT"] = " 3 "
+            os.environ["IMAGE_CHAT_DAILY_LIMIT"] = "25"
+            settings = load_settings()
+            assert settings.image_model == "gpt-image-2.6-flare"
+            assert settings.image_generation_enabled
+            assert settings.image_user_daily_limit == 3
+            assert settings.image_chat_daily_limit == 25
+            for name in ("IMAGE_USER_DAILY_LIMIT", "IMAGE_CHAT_DAILY_LIMIT"):
+                for value in ("0", "-1", "abc", "1.5"):
+                    with (
+                        subtests.test(name=name, value=value),
+                        patch.dict(os.environ, {name: value}),
+                        pytest.raises(ValueError, match=name),
+                    ):
+                        load_settings()
+                with patch.dict(os.environ, {name: "1"}):
+                    settings = load_settings()
+                    limit = (
+                        settings.image_user_daily_limit
+                        if name == "IMAGE_USER_DAILY_LIMIT"
+                        else settings.image_chat_daily_limit
+                    )
+                    assert limit == 1
+
+    @patch("dashulya.main.config.load_dotenv")
+    def test_compatible_provider_settings(self, mock_load_dotenv: MagicMock) -> None:
+        env = {
+            "BOT_TOKEN": BOT_TOKEN,
+            "OPENAI_API_KEY": "test-key",  # pragma: allowlist secret -- Synthetic key.
+            "OWNER_USER_ID": "42",
+            "DATABASE_URL": "postgresql://localhost/dashulya",
+        }
+        with patch.dict(os.environ, env, clear=True):
+            settings = load_settings()
+            assert settings.model_provider == "openai"
+            assert settings.compatible_api_key == ""
+            assert settings.compatible_base_url == ""
+            for name, value in (
+                ("MODEL_PROVIDER", " Compatible "),
+                ("IMAGE_PROVIDER", "compatible"),
+            ):
+                with (
+                    patch.dict(os.environ, {name: value}),
+                    pytest.raises(ValueError, match="COMPATIBLE_API_KEY"),
+                ):
+                    load_settings()
+            os.environ["COMPATIBLE_API_KEY"] = (
+                " bh-key "  # pragma: allowlist secret -- Synthetic key.
+            )
+            with (
+                patch.dict(
+                    os.environ,
+                    {"MODEL_PROVIDER": "compatible", "IMAGE_PROVIDER": "compatible"},
+                ),
+                pytest.raises(ValueError, match="COMPATIBLE_BASE_URL"),
+            ):
+                load_settings()
+            os.environ["COMPATIBLE_BASE_URL"] = "https://gateway.example.test/v1"
+            with (
+                patch.dict(
+                    os.environ,
+                    {"MODEL_PROVIDER": "compatible", "IMAGE_PROVIDER": "compatible"},
+                ),
+                pytest.raises(ValueError, match="IMAGE_MODEL"),
+            ):
+                load_settings()
+            os.environ["MODEL_PROVIDER"] = " Compatible "
+            os.environ["IMAGE_PROVIDER"] = "compatible"
+            os.environ["IMAGE_MODEL"] = "gpt-image-1-mini"
+            settings = load_settings()
+            assert settings.model_provider == "compatible"
+            assert settings.compatible_api_key == "bh-key"  # pragma: allowlist secret
+            assert "bh-key" not in repr(settings)
+            assert settings.compatible_base_url == "https://gateway.example.test/v1"
+            assert settings.image_generation_enabled
+            os.environ["COMPATIBLE_BASE_URL"] = "https://gateway.example.test/v1/"
+            assert (
+                load_settings().compatible_base_url == "https://gateway.example.test/v1"
+            )
+            os.environ["COMPATIBLE_BASE_URL"] = "not-a-url"
+            with pytest.raises(ValueError, match="COMPATIBLE_BASE_URL"):
+                load_settings()
+            os.environ["COMPATIBLE_BASE_URL"] = " "
+            os.environ["MODEL_PROVIDER"] = "bad"
+            with pytest.raises(ValueError, match="MODEL_PROVIDER"):
+                load_settings()
