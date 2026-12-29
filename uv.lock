@@ -611,7 +611,7 @@ test = [
 [package.metadata]
 requires-dist = [
     { name = "ag2", extras = ["openai", "mcp"], specifier = ">=1.4.4,<2" },
-    { name = "aiogram", specifier = ">=3.31,<4" },
+    { name = "aiogram", specifier = ">=3.34,<4" },
     { name = "av", specifier = ">=16,<20" },
     { name = "cachetools", specifier = ">=7,<8" },
     { name = "dishka", specifier = ">=1.7,<2" },

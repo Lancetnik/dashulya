@@ -60,7 +60,7 @@ class _Tools(Provider):
     formatter = from_context(MessageFormatter)
 
     @provide(scope=AG2Scope.SESSION)
-    def access(self, context: Context) -> MemoryAccess:  # ruff: ignore[no-self-use] -- Evaluation provider.
+    def access(self, context: Context) -> MemoryAccess:  # ruff: ignore[unused-self] -- Evaluation provider.
         value = context.dependencies["memory_access"]
         if not isinstance(value, MemoryAccess):
             message = "A trusted evaluation access scope is required."
@@ -68,11 +68,11 @@ class _Tools(Provider):
         return value
 
     @provide(scope=AG2Scope.SESSION)
-    def recall(self, service: ChatMemoryService, access: MemoryAccess) -> MemoryBackend:  # ruff: ignore[no-self-use] -- Evaluation provider.
+    def recall(self, service: ChatMemoryService, access: MemoryAccess) -> MemoryBackend:  # ruff: ignore[unused-self] -- Evaluation provider.
         return service.recall(access)
 
     @provide(scope=AG2Scope.SESSION)
-    def history(self, service: ChatMemoryService, access: MemoryAccess) -> HistoryReader:  # ruff: ignore[no-self-use] -- Evaluation provider.
+    def history(self, service: ChatMemoryService, access: MemoryAccess) -> HistoryReader:  # ruff: ignore[unused-self] -- Evaluation provider.
         return service.history(access)
 
 

@@ -48,6 +48,7 @@ from tests.support import (
     BotOverride,
     ModelOverrides,
     RecorderOverride,
+    bot_info,
     dashulya_sticker_set,
     reply_json,
 )
@@ -178,7 +179,7 @@ class TestWhisper:
     async def telegram(self, bot: Bot, method: TelegramMethod[Any], **kwargs: Any) -> Any:
         self.api.append(method)
         if isinstance(method, GetMe):
-            return User(**BOT)
+            return bot_info(bot)
         if isinstance(method, GetChatMember):
             return (
                 administrator(bot.id)

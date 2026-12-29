@@ -427,9 +427,6 @@ class ReplyDelivery:
                     chunk,
                     entities=delivery_entities,
                     parse_mode=None,
-                    direct_messages_topic_id=message.direct_messages_topic.topic_id
-                    if message.direct_messages_topic
-                    else None,
                     reply_parameters=reply_parameters,
                 )
                 progress.chunk_count += 1

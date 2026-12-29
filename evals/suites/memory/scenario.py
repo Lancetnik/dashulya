@@ -97,11 +97,11 @@ class ScenarioTools(Provider):
     formatter = from_context(MessageFormatter)
 
     @provide(scope=AG2Scope.SESSION)
-    def source_read_turn(self) -> SourceReadTurn:  # ruff: ignore[no-self-use] -- Dishka provider.
+    def source_read_turn(self) -> SourceReadTurn:  # ruff: ignore[unused-self] -- Dishka provider.
         return SourceReadTurn()
 
     @provide(scope=AG2Scope.SESSION)
-    def access(self, context: Context) -> MemoryAccess:  # ruff: ignore[no-self-use] -- Dishka provider.
+    def access(self, context: Context) -> MemoryAccess:  # ruff: ignore[unused-self] -- Dishka provider.
         access = context.dependencies.get("memory_access")
         if (
             type(access) is not MemoryAccess
@@ -113,11 +113,11 @@ class ScenarioTools(Provider):
         return access
 
     @provide(scope=AG2Scope.SESSION)
-    def recall(self, service: ChatMemoryService, access: MemoryAccess) -> MemoryBackend:  # ruff: ignore[no-self-use] -- Dishka provider.
+    def recall(self, service: ChatMemoryService, access: MemoryAccess) -> MemoryBackend:  # ruff: ignore[unused-self] -- Dishka provider.
         return service.recall(access)
 
     @provide(scope=AG2Scope.SESSION)
-    def history(self, service: ChatMemoryService, access: MemoryAccess) -> HistoryReader:  # ruff: ignore[no-self-use] -- Dishka provider.
+    def history(self, service: ChatMemoryService, access: MemoryAccess) -> HistoryReader:  # ruff: ignore[unused-self] -- Dishka provider.
         return service.history(access)
 
 

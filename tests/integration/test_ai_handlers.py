@@ -57,6 +57,7 @@ from tests.support import (
     DialogueOverride,
     ModelOverrides,
     RecorderOverride,
+    bot_info,
     dashulya_sticker_set,
     input_payload,
     reply_json,
@@ -127,7 +128,7 @@ class _AIHandlerFixture:
         me_patch = patch.object(
             self.bot,
             "me",
-            AsyncMock(return_value=User(**BOT_USER, username="dashulya_bot")),
+            AsyncMock(return_value=bot_info(self.bot)),
         )
         me_patch.start()
         self.cleanup.callback(me_patch.stop)

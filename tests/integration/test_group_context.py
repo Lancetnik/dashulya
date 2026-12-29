@@ -14,7 +14,7 @@ from ag2.testing import TestConfig
 from aiogram import Bot, Dispatcher
 from aiogram.exceptions import TelegramNetworkError
 from aiogram.methods import SendMessage, SendRichMessage, TelegramMethod
-from aiogram.types import Message, Update, User
+from aiogram.types import Message, Update
 
 from dashulya.ai.agents.factory import create_reply_agent
 from dashulya.ai.dialogue import Dialogue
@@ -32,6 +32,7 @@ from tests.support import (
     MemoryOverride,
     ModelOverrides,
     RecorderOverride,
+    bot_info,
     group_records,
     group_rows,
     reply_json,
@@ -66,7 +67,7 @@ class TestGroupContext:
         self.sent: list[Message] = []
         self.requests = AsyncMock(side_effect=self.request)
         for target, name, replacement in (
-            (self.bot, "me", AsyncMock(return_value=User(**BOT))),
+            (self.bot, "me", AsyncMock(return_value=bot_info(self.bot))),
             (self.bot.session, "make_request", self.requests),
         ):
             patcher = patch.object(target, name, replacement)
